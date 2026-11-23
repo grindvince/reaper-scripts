@@ -17,18 +17,22 @@ Les mises à jour arrivent ensuite par **Extensions → ReaPack → Synchronize 
 
 ## Scripts
 
-### Drums / DeBleed micro batterie (mono)
+### Drums / DeBleed (micros de batterie et overheads)
 
-Retire la repisse (bleed) des micros de batterie : pour chaque item sélectionné, le script isole l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) grâce au modèle IA **DrumSep** et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`).
+Séparation IA de la batterie avec le modèle **DrumSep**. Le paquet installe deux actions :
 
-- Source mono → prise mono, source stéréo → prise stéréo
-- Même fréquence d'échantillonnage que le fichier d'origine, alignement vérifié à l'échantillon près
-- Même résolution que le projet (format « Appliquer les FX / Coller » ou d'enregistrement)
-- Volume, polarité, panoramique et effets de la prise d'origine reportés sur la nouvelle prise
-- Tous les micros sont traités en un seul passage
-- Élément mémorisé dans chaque piste du projet ; qualité réglable (rapide / normal / max)
+**DeBleed micro batterie (mono)** : retire la repisse des micros de proximité. Pour chaque item sélectionné, le script garde uniquement l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`). L'élément est mémorisé dans chaque piste du projet.
 
-**Moteur.** Au premier lancement, le script propose d'installer son moteur de séparation dans `Data/DeBleed` (dossier de ressources de REAPER) : Python privé, PyTorch, [audio-separator](https://github.com/nomadkaraoke/python-audio-separator), FFmpeg et le modèle. Aucune installation de Python n'est nécessaire. Version processeur (environ 1,5 Go) ou GPU NVIDIA (environ 4 à 5 Go). Pour changer de version ou réparer : lancer l'action **sans aucun item sélectionné**. Pour désinstaller : supprimer `Data/DeBleed`.
+**DeBleed overheads** : sépare un overhead, un room ou tout micro d'ensemble. Pour chaque item sélectionné, des pistes enfants **Kick, Snare, Toms, Cymbales et Reste** sont créées sous la piste, qui devient un dossier (ses effets s'appliquent à la somme). L'item d'origine est rendu muet. Tous les faders à 0 dB redonnent exactement l'original : la piste **Reste** contient l'ambiance et ce que le modèle n'a pas classé. Si l'action est relancée sur le même item, les résultats s'ajoutent en nouvelles prises dans les pistes existantes.
+
+Dans les deux cas :
+- source mono → fichiers mono, source stéréo → fichiers stéréo
+- même fréquence d'échantillonnage que le fichier d'origine, alignement vérifié à l'échantillon près
+- même résolution que le projet (format « Appliquer les FX / Coller » ou d'enregistrement)
+- volume, polarité, panoramique et effets de la prise d'origine reportés
+- tous les items sont traités en un seul passage ; qualité réglable (rapide / normal / max)
+
+**Moteur.** Au premier lancement, le script propose d'installer son moteur de séparation dans `Data/DeBleed` (dossier de ressources de REAPER) : Python privé, PyTorch, [audio-separator](https://github.com/nomadkaraoke/python-audio-separator), FFmpeg et le modèle. Aucune installation de Python n'est nécessaire. Version processeur (environ 1,5 Go) ou GPU NVIDIA (environ 4 à 5 Go). Pour changer de version ou réparer : lancer une des actions **sans aucun item sélectionné**. Pour désinstaller : supprimer `Data/DeBleed`.
 
 **Licence du modèle.** Le modèle DrumSep (MDX23C, aufr33 & jarredou) n'a pas de licence formellement publiée par ses auteurs ; par prudence, considère-le comme réservé à un usage non commercial. Il n'est pas inclus dans ce dépôt : il est téléchargé lors de l'installation du moteur.
 

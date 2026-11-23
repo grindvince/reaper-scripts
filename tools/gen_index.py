@@ -56,8 +56,12 @@ def version_xml(v):
     if cl is not None and cl.text:
         parts.append("        <changelog><![CDATA[%s]]></changelog>" % cl.text)
     for s in v.findall("source"):
-        main = ' main="%s"' % s.get("main") if s.get("main") else ""
-        parts.append("        <source%s>%s</source>" % (main, escape(s.text.strip())))
+        attrs = ""
+        if s.get("file"):
+            attrs += " file=%s" % quoteattr(s.get("file"))
+        if s.get("main"):
+            attrs += ' main="%s"' % s.get("main")
+        parts.append("        <source%s>%s</source>" % (attrs, escape(s.text.strip())))
     parts.append("      </version>")
     return "\n".join(parts)
 
@@ -78,7 +82,7 @@ def main():
         lines.append("  <category name=%s>" % quoteattr(cat))
         for fn in files:
             tags = parse_header(os.path.join(ROOT, cat, fn))
-            if "version" not in tags:
+            if "version" not in tags or "noindex" in tags:
                 continue
             lines.append('    <reapack name=%s type="script" desc=%s>'
                          % (quoteattr(fn), quoteattr(tags.get("description", fn))))
@@ -97,6 +101,17 @@ def main():
                 if tags.get("changelog"):
                     v.append("        <changelog><![CDATA[%s]]></changelog>" % tags["changelog"])
                 v.append('        <source main="main">%s</source>' % escape(url))
+                # fichiers supplémentaires (@provides), relatifs au dossier du paquet ; [main] = action
+                for line in tags.get("provides", "").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    is_main = line.startswith("[main]")
+                    rel = line[len("[main]"):].strip() if is_main else line
+                    purl = "https://github.com/%s/%s/raw/%s/%s" % (
+                        USER, REPO, sha, urllib.parse.quote("%s/%s" % (cat, rel), safe="/()"))
+                    v.append('        <source file=%s%s>%s</source>'
+                             % (quoteattr(rel), ' main="main"' if is_main else "", escape(purl)))
                 v.append("      </version>")
                 lines.append("\n".join(v))
             lines.append("    </reapack>")
