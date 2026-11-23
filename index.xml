@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="8c7347ce3f29d1d4cfc878161fe1d173688c1a6c">
+<index version="1" name="grindvince" commit="24d4fc7a961f0569fd29f571b309adfba98c6113">
   <category name="Drums">
-    <reapack name="DeBleed micro batterie (mono).lua" type="script" desc="DeBleed micro batterie (mono)">
+    <reapack name="DeBleed micro batterie (mono).lua" type="script" desc="DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
         <link rel="website">https://github.com/grindvince/reaper-scripts</link>
       </metadata>
@@ -9,6 +9,15 @@
         <changelog><![CDATA[v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
 v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées]]></changelog>
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/8c7347ce3f29d1d4cfc878161fe1d173688c1a6c/Drums/DeBleed%20micro%20batterie%20(mono).lua</source>
+      </version>
+      <version name="4.0" author="Vincent (grindvince)" time="2026-11-23T18:37:39Z">
+        <changelog><![CDATA[v4.0 : nouvelle action « DeBleed overheads » : sépare un overhead ou un room en pistes Kick, Snare, Toms,
+Cymbales et Reste (dossier sous la piste ; éléments + Reste = original exact) ; cœur commun aux deux actions
+v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
+v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed%20micro%20batterie%20(mono).lua</source>
+        <source file="DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed%20overheads.lua</source>
+        <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed/DeBleed_core.lua</source>
       </version>
     </reapack>
   </category>
