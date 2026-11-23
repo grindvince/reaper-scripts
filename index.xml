@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="grindvince" commit="8c7347ce3f29d1d4cfc878161fe1d173688c1a6c">
+  <category name="Drums">
+    <reapack name="DeBleed micro batterie (mono).lua" type="script" desc="DeBleed micro batterie (mono)">
+      <metadata>
+        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
+      </metadata>
+      <version name="3.1" author="Vincent (grindvince)" time="2026-11-23T17:09:39Z">
+        <changelog><![CDATA[v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
+v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/8c7347ce3f29d1d4cfc878161fe1d173688c1a6c/Drums/DeBleed%20micro%20batterie%20(mono).lua</source>
+      </version>
+    </reapack>
+  </category>
+  <metadata>
+    <link rel="website">https://github.com/grindvince/reaper-scripts</link>
+  </metadata>
+</index>
