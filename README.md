@@ -42,6 +42,27 @@ Dans les deux cas :
 
 Windows 10/11 et macOS.
 
+### Drums / grindvince_Drum Rebuilder (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
+
+Reconstruit une piste MIDI de batterie en piochant dans ta bibliothèque de fichiers MIDI (grooves Toontrack ou compatibles). Chaque mesure de ta piste est comparée, élément par élément (grosse caisse, caisse claire, ghost notes, charleston fermé / ouvert, ride, crashs, toms), aux mesures de la bibliothèque ; les plus proches sont recollées en gardant le **jeu humain** des fichiers : micro-timing, vélocités, ghost notes, ouvertures de charleston (CC4). Il faut l'extension **ReaImGui** ; js_ReaScriptAPI est optionnel (sélecteur de dossier).
+
+**Utilisation**
+1. Choisis le dossier racine de ta bibliothèque, puis **Indexer / mettre à jour**. L'index est mis en cache dans `Data/grindvince_DrumRebuilder` : ensuite, seuls les fichiers nouveaux ou modifiés sont relus.
+2. Sélectionne un ou plusieurs items MIDI de batterie, puis **Reconstruire**. Le résultat arrive dans une **nouvelle prise** de l'item (touche `T` pour comparer avec l'original), ou sur une nouvelle piste.
+3. **Régénérer** : autre version (nouvelle graine), qui remplace la dernière prise reconstruite au lieu d'en ajouter une.
+
+**Réglages**
+- **Grooves complets** : chaque mesure vient d'un seul fichier, tous les éléments joués ensemble (le plus réaliste). **Par éléments** : peaux et cymbales (ou 3 / 4 couches) cherchées séparément.
+- **Granularité** : mesure entière, demi-mesure, ou auto (mesure entière quand la bibliothèque a un équivalent proche, sinon deux demi-mesures : pratique pour un fill sur les temps 3-4).
+- **Cohérence** : favorise la mesure suivante du même fichier, pour que le groove continue comme chez un vrai batteur. **Variation** et **graine** : part d'aléatoire entre candidats proches.
+- **Garder de ta piste** grosse caisse, caisse claire, toms ou cymbales (par exemple une grosse caisse calée sur les riffs) ; les coups gardés peuvent prendre le placement et la vélocité du groove choisi.
+- Filtre par mots-clés dans le chemin des fichiers (`metal, rock, -brush`), reconstruction limitée à la sélection temporelle, fills reconnus (dossiers « Fill », toms), tempo des fichiers pris en compte. Métriques : 4/4, 3/4, 12/8, 7/8... (jusqu'à 10 noires et demie par mesure)
+- Un élément absent de toute ta piste (par exemple aucune cymbale programmée) est ignoré dans la comparaison : c'est la bibliothèque qui le fournit.
+
+**Mapping des notes.** La table `NOTE_MAP` en haut du script suit le mapping Toontrack (charleston 11-26, 42/44/46, 60-63, 119-124 ; rimshots de toms 75/80/82...). Les réglages avancés listent les notes trouvées dans ta bibliothèque et signalent celles qui ne sont pas classées ; l'index se reconstruit tout seul si tu modifies la table.
+
+Pas d'IA, pas de moteur à installer.
+
 ### AI / grindvince_AI (génération, audio vers MIDI, mastering)
 
 Un paquet, trois actions, un moteur commun. Il faut l'extension **ReaImGui** (ReaPack → Browse packages → « ReaImGui »).
