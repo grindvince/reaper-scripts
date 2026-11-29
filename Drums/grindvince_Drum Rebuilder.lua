@@ -1,8 +1,12 @@
 -- @description grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)
--- @version 1.0
+-- @version 1.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.1 : option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
+--          par famille, ghost notes en option) ; nombre de fichiers retenus par le filtre affiché ;
+--          cymbales supplémentaires des EZX/SDX reconnues (notes 27-32, 86, 115, 116 : réindexation
+--          automatique au premier lancement) ; tempo lu dans les noms de dossiers Toontrack (« 123_BPM »)
 --   v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
 --          par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
 --          jeu humain conservé, sortie en nouvelle prise ou nouvelle piste
@@ -48,8 +52,8 @@ local NOTE_MAP = {
   snare   = { 37, 38, 39, 40 },                          -- centre, rimshot, sidestick...
   hat     = { 11, 18, 19, 20, 21, 22, 42, 44, 61, 62, 63, 119, 122 },   -- fermé, serré, pédale
   hatopen = { 12, 13, 14, 15, 16, 17, 23, 24, 25, 26, 46, 60, 120, 121, 123, 124 }, -- ouverts 1 à 5
-  ride    = { 51, 53, 59 },
-  crash   = { 49, 52, 55, 57 },                          -- crash, china, splash
+  ride    = { 51, 53, 59, 116 },                         -- 116 : crash/ride joué en ride (Drumkit From Hell)
+  crash   = { 27, 28, 29, 30, 32, 49, 52, 55, 57, 86, 115 },  -- crashs, china, splash (dont cymbales d'EZX/SDX)
   toms    = { 41, 43, 45, 47, 48, 50, 75, 80, 82 },      -- dont rimshots de toms
 }
 local GHOST_VEL  = 45          -- caisse claire sous cette vélocité = ghost note
@@ -124,6 +128,7 @@ local DEFAULTS = {
   human = 100, velAdapt = 0,
   keepK = false, keepS = false, keepT = false, keepC = false,
   borrowHuman = true, useTimeSel = false, output = 1,
+  trimExtra = false, trimK = true, trimS = true, trimT = true, trimHR = true, trimC = true, trimKeepGhost = true,
   wK = 1.0, wS = 1.0, wSG = 0.15, wH = 0.7, wHO = 0.35, wR = 0.6, wC = 0.35, wT = 0.7,
   tempoW = 0.15, autoThr = 0.88,
 }
@@ -484,7 +489,7 @@ end
 
 local function detectBpm(rel, mf)
   local function scan(s)
-    local v = tonumber(s:match("(%d+%.?%d*)%s*[Bb][Pp][Mm]"))
+    local v = tonumber(s:match("(%d+%.?%d*)[%s_%-]*[Bb][Pp][Mm]"))
     if v and v >= 30 and v <= 400 then return v end
   end
   local v = scan(rel:match("([^/]+)$") or rel)
@@ -920,6 +925,7 @@ local function fineScore(bk, p, su, W)
   local mb, cb = (p - 1) * NC * nw, (p - 1) * NC
   local pm, pc, vm = bk.pm, bk.pc, bk.vm
   local sw, sd = su.w, su.dil
+  local b2 = W.beta2 or 1   -- > 1 : les coups manquants comptent plus que les coups en trop
   local s, wsum = 0, 0
   for c = 1, NC do
     local wc = W[c]
@@ -927,7 +933,7 @@ local function fineScore(bk, p, su, W)
       local na, nb = su.cnt[c], pc[cb + c]
       if na > 0 or nb > 0 then
         local sim
-        if na == 0 then sim = 1 / (1 + nb)
+        if na == 0 then sim = 1 / (1 + nb / b2)
         elseif nb == 0 then sim = 1 / (1 + na)
         else
           local e, ea, eb = 0, 0, 0
@@ -941,7 +947,8 @@ local function fineScore(bk, p, su, W)
           end
           local rc = (e + NEAR * (ea - e)) / na
           local pr = (e + NEAR * (eb - e)) / nb
-          sim = (rc + pr > 0) and (2 * rc * pr / (rc + pr)) or 0
+          local den = b2 * pr + rc
+          sim = (den > 0) and ((1 + b2) * rc * pr / den) or 0
         end
         s = s + wc * sim
         wsum = wsum + wc
@@ -1172,6 +1179,35 @@ local function render(src, units, chosen, layersDef, lib, st)
   local human = st.human / 100
   local velA = st.velAdapt / 100
 
+  -- « Retirer les coups en trop » : classes à filtrer -> familles à chercher dans la piste
+  local trimSet, trimmed = {}, 0
+  if st.trimExtra then
+    local function fam(enabled, classes, lookup)
+      if not enabled then return end
+      local present = false
+      for _, c in ipairs(lookup) do if (src.totals[c] or 0) > 0 then present = true end end
+      if present then for _, c in ipairs(classes) do trimSet[c] = lookup end end
+    end
+    fam(st.trimK, { C_K }, { C_K })
+    fam(st.trimS, st.trimKeepGhost and { C_S } or { C_S, C_SG }, { C_S, C_SG })
+    fam(st.trimT, { C_T }, { C_T })
+    -- cymbales : un coup est gardé là où ta piste a un coup de cymbale, quelle qu'elle soit
+    -- (main droite sur une crash ou une china dans le groove, charley dans ta piste...)
+    local CYM = { C_H, C_HO, C_R, C_C }
+    fam(st.trimHR, { C_H, C_HO, C_R }, CYM)
+    fam(st.trimC, { C_C }, CYM)
+  end
+  local function srcHas(u, lookup, stp)
+    for _, c in ipairs(lookup) do
+      local base = (c - 1) * u.nw
+      for d = -1, 1 do
+        local x = stp + d
+        if x >= 0 and x < u.steps and (u.w[base + 1 + (x >> 6)] >> (x & 63)) & 1 == 1 then return true end
+      end
+    end
+    return false
+  end
+
   local function push(qn, len, pitch, vel, ch)
     if qn < q0 then
       if qn > q0 - half then qn = q0 else return end
@@ -1232,6 +1268,8 @@ local function render(src, units, chosen, layersDef, lib, st)
               local bc = borrow[cls]
               if not bc then bc = {}; borrow[cls] = bc end
               if not bc[stp] then bc[stp] = { dev = dev * scale, vel = n[3] } end
+            elseif trimSet[cls] and not srcHas(u, trimSet[cls], stp) then
+              trimmed = trimmed + 1
             else
               local lenq = min(max((n[5] - tk) / ppq, 1 / 64), 0.5)
               push(u.qs + (grid + dev * human) * scale, lenq, n[2], n[3] + dv, chan)
@@ -1306,7 +1344,7 @@ local function render(src, units, chosen, layersDef, lib, st)
   end
   table.sort(res, function(a, b) return a.qn < b.qn end)
   table.sort(outC, function(a, b) return a.qn < b.qn end)
-  return res, outC
+  return res, outC, trimmed
 end
 
 ---------------------------------------------------------------------------
@@ -1316,12 +1354,15 @@ local function rebuildSource(src, lib, B, st, cm, prog)
   local layersDef = (st.mode == 2) and LAYER_PRESETS[st.layers].layers or FULL_LAYERS
   local baseW = { st.wK, st.wS, st.wSG, st.wH, st.wHO, st.wR, st.wC, st.wT }
   for c = 1, NC do if src.totals[c] == 0 then baseW[c] = 0 end end
-  baseW.id = table.concat(baseW, ",")
+  local beta2 = st.trimExtra and 4 or 1
+  baseW.beta2 = beta2
+  baseW.id = table.concat(baseW, ",") .. "|b" .. beta2
   local LW = {}
   for li, L in ipairs(layersDef) do
     local w = {}
     for c = 1, NC do w[c] = (L.cls[c] and 1 or 0.25) * baseW[c] end
-    w.id = table.concat(w, ",")
+    w.beta2 = beta2
+    w.id = table.concat(w, ",") .. "|b" .. beta2
     LW[li] = w
   end
 
@@ -1409,7 +1450,7 @@ local function rebuildSource(src, lib, B, st, cm, prog)
   end
   if prog then prog(0.95) end
 
-  local notes, ccs = render(src, okUnits, chosen, layersDef, lib, st)
+  local notes, ccs, trimmed = render(src, okUnits, chosen, layersDef, lib, st)
 
   -- rapport
   local rows, sum, cnt, conts = {}, 0, 0, 0
@@ -1427,7 +1468,7 @@ local function rebuildSource(src, lib, B, st, cm, prog)
       end
     end
   end
-  return { notes = notes, ccs = ccs, rows = rows, nUnits = #okUnits, failed = failed,
+  return { notes = notes, ccs = ccs, rows = rows, nUnits = #okUnits, failed = failed, trimmed = trimmed,
     avg = (cnt > 0) and (sum / cnt) or 0, conts = conts, nChoices = cnt, layers = #layersDef }
 end
 
@@ -1714,8 +1755,9 @@ local function jobRebuild(regen)
   r.UpdateArrange()
   r.Undo_EndBlock(SCRIPT_TITLE .. " : reconstruction", -1)
   state.report = report
-  local nU, sum, nC, conts, failed = 0, 0, 0, 0, 0
+  local nU, sum, nC, conts, failed, trimmedAll = 0, 0, 0, 0, 0, 0
   for _, it in ipairs(report.items) do
+    trimmedAll = trimmedAll + (it.res.trimmed or 0)
     nU = nU + it.res.nUnits
     sum = sum + it.res.avg * it.res.nChoices
     nC = nC + it.res.nChoices
@@ -1724,6 +1766,7 @@ local function jobRebuild(regen)
   end
   state.msg = ("%d item(s) reconstruit(s) (graine %d) : %d segments, similarité moyenne %d %%, %d enchaînements naturels."):format(
     written, st.seed, nU, floor(100 * sum / max(1, nC) + 0.5), conts)
+  if st.trimExtra then state.msg = state.msg .. (" %d coup(s) en trop retiré(s)."):format(trimmedAll) end
   if failed > 0 then
     state.msg = state.msg .. (" %d segment(s) sans équivalent dans la bibliothèque (laissés d'origine)."):format(failed)
   end
@@ -1868,6 +1911,20 @@ local function drawLibrary(busy)
   local rv2, v2 = ImGui.InputTextWithHint(ctx, "##filter", "Filtre par mots-clés dans le chemin (ex : metal, rock, -brush)", settings.filter)
   if rv2 then settings.filter = v2 end
   tip("Ne pioche que dans les fichiers dont le chemin contient un des mots.\nUn mot précédé de - exclut (ex : -jazz). Vide = toute la bibliothèque.")
+  if loaded then
+    local fc = state.filterCount
+    if not fc or fc.filter ~= settings.filter or fc.lib ~= state.lib then
+      local inc, exc = parseFilter(settings.filter)
+      local n = 0
+      for _, fe in ipairs(state.lib.files) do if passFilter(fe.rel, inc, exc) then n = n + 1 end end
+      fc = { filter = settings.filter, lib = state.lib, n = n }
+      state.filterCount = fc
+    end
+    if trim(settings.filter) ~= "" then
+      ImGui.TextColored(ctx, (fc.n > 0) and COL_DIM or COL_ERR,
+        ("Filtre : %d fichiers retenus sur %d"):format(fc.n, #state.lib.files))
+    end
+  end
 end
 
 local function drawOptions(busy)
@@ -1914,6 +1971,26 @@ local function drawOptions(busy)
     local rb, vb = ImGui.Checkbox(ctx, "Humaniser les éléments gardés avec la bibliothèque", settings.borrowHuman)
     if rb then settings.borrowHuman = vb end
     tip("Les coups gardés prennent le placement et la vélocité du coup correspondant\ndans le groove choisi, quand il existe.")
+  end
+  local rtr, vtr = ImGui.Checkbox(ctx, "Retirer les coups en trop", settings.trimExtra)
+  if rtr then settings.trimExtra = vtr end
+  tip("Ne garde des grooves que les coups qui existent aussi dans ta piste (même place, même famille) :\n"
+    .. "ton rythme, joué avec le placement et les nuances du batteur de la bibliothèque.\n"
+    .. "Les grooves qui contiennent tous tes coups sont alors privilégiés.\n"
+    .. "Une famille absente de toute ta piste n'est pas touchée : la bibliothèque la fournit.")
+  if settings.trimExtra then
+    ImGui.Indent(ctx)
+    local function tc(label, key, help)
+      local r1, v1 = ImGui.Checkbox(ctx, label, settings[key]); if r1 then settings[key] = v1 end
+      if help then tip(help) end
+    end
+    tc("GC", "trimK"); ImGui.SameLine(ctx)
+    tc("CC", "trimS"); ImGui.SameLine(ctx)
+    tc("Toms", "trimT"); ImGui.SameLine(ctx)
+    tc("Charley / ride", "trimHR", "Un coup de cymbale du groove est gardé là où ta piste a un coup de cymbale,\nquelle qu'elle soit (ride à la place de ton charleston, par exemple)."); ImGui.SameLine(ctx)
+    tc("Crashs", "trimC", "Retire les crashs, chinas et splashs du groove placés là où ta piste n'a aucune cymbale.")
+    tc("Garder les ghost notes de la bibliothèque", "trimKeepGhost", "Les ghost notes de caisse claire du groove restent, même si ta piste n'en a pas.")
+    ImGui.Unindent(ctx)
   end
   local rts, vts = ImGui.Checkbox(ctx, "Seulement dans la sélection temporelle", settings.useTimeSel)
   if rts then settings.useTimeSel = vts end
