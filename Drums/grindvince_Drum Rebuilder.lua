@@ -3,8 +3,10 @@
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
---   v1.1 : option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
---          par famille, ghost notes en option) ; nombre de fichiers retenus par le filtre affiché ;
+--   v1.1 : liste des bibliothèques à cocher au moment de la reconstruction (choix mémorisé, recherche,
+--          tout cocher / décocher) ; mots-clés facultatifs en plus ;
+--          option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
+--          par famille, ghost notes en option) ;
 --          cymbales supplémentaires des EZX/SDX reconnues (notes 27-32, 86, 115, 116 : réindexation
 --          automatique au premier lancement) ; tempo lu dans les noms de dossiers Toontrack (« 123_BPM »)
 --   v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
@@ -308,6 +310,21 @@ local function passFilter(rel, inc, exc)
   return false
 end
 
+local KEEP_UPPER = { EZX = true, EZD = true, SDX = true, AOR = true, UK = true, USA = true, II = true,
+  III = true, IV = true, MIDI = true, ["N.Y"] = true, EZ = true, SD3 = true, DFH = true }
+local function packLabel(dir)
+  local s = dir:gsub("^%d+_?@_?", ""):gsub("^_+", "")
+  s = s:gsub("#", "/"):gsub("_", " ")
+  s = s:gsub("(%S+)", function(w)
+    if KEEP_UPPER[w:upper()] then return w:upper() end
+    local x = w:sub(1, 1):upper() .. w:sub(2):lower()
+    x = x:gsub("([/%-])(%l)", function(a, b) return a .. b:upper() end)
+    x = x:gsub("^Ez(%l)", "EZ%1")
+    return x
+  end)
+  return s ~= "" and s or dir
+end
+
 local function shortName(rel)
   local a, b = rel:match("([^/]+)/([^/]+)$")
   local s = a and (a .. "/" .. b) or rel
@@ -516,7 +533,18 @@ end
 ---------------------------------------------------------------------------
 local function finalizeLib(lib)
   lib.hist, lib.nBars, lib.nErr = {}, 0, 0
+  lib.packs = {}
+  local pmap = {}
   for _, fe in ipairs(lib.files) do
+    local dir = fe.rel:match("^([^/]+)/") or ""
+    local pk = pmap[dir]
+    if not pk then
+      pk = { dir = dir, label = (dir == "") and "(fichiers à la racine)" or packLabel(dir), n = 0 }
+      pmap[dir] = pk
+      lib.packs[#lib.packs + 1] = pk
+    end
+    pk.n = pk.n + 1
+    fe.pack = pk
     fe.fill = isFillPath(fe.rel)
     lib.nBars = lib.nBars + #fe.bars
     for p, c in (fe.pitches or ""):gmatch("(%d+):(%d+)") do
@@ -525,6 +553,7 @@ local function finalizeLib(lib)
     end
   end
   for _ in pairs(lib.errors) do lib.nErr = lib.nErr + 1 end
+  table.sort(lib.packs, function(a, b) return a.label:lower() < b.label:lower() end)
   return lib
 end
 
@@ -709,8 +738,7 @@ local function dilate(w, nw, steps)
   return d
 end
 
-local function buildBuckets(lib, filter)
-  local inc, exc = parseFilter(filter)
+local function buildBuckets(lib)
   local B = { map = {}, list = {}, bySteps = {}, nUnits = 0, nFiles = 0, nPatterns = 0 }
   local function getB(key, steps, isHalf)
     local bk = B.map[key]
@@ -758,7 +786,7 @@ local function buildBuckets(lib, filter)
   end
   local nf = #lib.files
   for f, fe in ipairs(lib.files) do
-    if passFilter(fe.rel, inc, exc) then
+    do
       B.nFiles = B.nFiles + 1
       for b, bar in ipairs(fe.bars) do
         local steps = bar[5]
@@ -785,6 +813,34 @@ local function buildBuckets(lib, filter)
     if not cur or bk.n > cur.n then B.bySteps[k] = bk end
   end
   return B
+end
+
+-- Sélection (bibliothèques cochées + mots-clés) : fichiers autorisés, puis nombre
+-- d'occurrences autorisées par motif (un motif sans occurrence autorisée est ignoré).
+local function computeAllowed(lib, filter, off)
+  local inc, exc = parseFilter(filter)
+  local allowed, n = {}, 0
+  for f, fe in ipairs(lib.files) do
+    local ok = not off[fe.pack.dir] and passFilter(fe.rel, inc, exc)
+    allowed[f] = ok
+    if ok then n = n + 1 end
+  end
+  return allowed, n
+end
+
+local function applySelection(B, allowed)
+  local done = 0
+  for _, bk in ipairs(B.list) do
+    local pa = {}
+    for p = 1, bk.P do pa[p] = 0 end
+    local uf, up = bk.uf, bk.upat
+    for u = 1, bk.n do
+      if allowed[uf[u]] then local p = up[u]; pa[p] = pa[p] + 1 end
+      done = done + 1
+      if done % 50000 == 0 then progress(nil, "Sélection des bibliothèques...") end
+    end
+    bk.pallow = pa
+  end
 end
 
 local function bucketFor(B, su)
@@ -893,11 +949,13 @@ local function coarseScores(bk, su, W, out)
     if W[c] > 0 then nc = nc + 1; cls[nc] = c; ws[nc] = W[c]; na[nc] = su.cnt[c] end
   end
   if nc == 0 then
-    for p = 1, P do out[p] = 0 end
+    for p = 1, P do out[p] = (bk.pallow and bk.pallow[p] == 0) and -1 or 0 end
     return
   end
   local sw = su.w
+  local pa = bk.pallow
   for p = 1, P do
+    if pa and pa[p] == 0 then out[p] = -1; goto continue end
     local mb, cb = (p - 1) * stride, (p - 1) * NC
     local s, wsum = 0, 0
     for j = 1, nc do
@@ -917,6 +975,7 @@ local function coarseScores(bk, su, W, out)
       end
     end
     out[p] = (wsum > 0) and (s / wsum) or 0
+    ::continue::
   end
 end
 
@@ -976,17 +1035,21 @@ end
 
 local function topIndices(scores, n, M, rnd)
   local res = {}
-  if n <= M then
-    for i = 1, n do res[i] = i end
+  local valid = 0
+  for i = 1, n do if scores[i] >= 0 then valid = valid + 1 end end
+  if valid <= M then
+    for i = 1, n do if scores[i] >= 0 then res[#res + 1] = i end end
     return res
   end
   local NB = 200
   local hist = {}
   for b = 0, NB do hist[b] = 0 end
   for i = 1, n do
-    local b = floor(scores[i] * NB)
-    if b < 0 then b = 0 elseif b > NB then b = NB end
-    hist[b] = hist[b] + 1
+    if scores[i] >= 0 then
+      local b = floor(scores[i] * NB)
+      if b > NB then b = NB end
+      hist[b] = hist[b] + 1
+    end
   end
   local acc, thr = 0, 0
   for b = NB, 0, -1 do
@@ -995,9 +1058,11 @@ local function topIndices(scores, n, M, rnd)
   end
   local prob = (M - acc) / max(1, hist[thr])
   for i = 1, n do
-    local b = floor(scores[i] * NB)
-    if b < 0 then b = 0 elseif b > NB then b = NB end
-    if b > thr or (b == thr and (prob >= 1 or rnd() < prob)) then res[#res + 1] = i end
+    if scores[i] >= 0 then
+      local b = floor(scores[i] * NB)
+      if b > NB then b = NB end
+      if b > thr or (b == thr and (prob >= 1 or rnd() < prob)) then res[#res + 1] = i end
+    end
   end
   return res
 end
@@ -1010,6 +1075,11 @@ local function computeCands(bk, su, W, cm)
   for _, p in ipairs(top) do
     local fs = fineScore(bk, p, su, W)
     local pu = bk.pu[p]
+    if bk.pallow and bk.pallow[p] < #pu then
+      local al, l2 = cm.allowed, {}
+      for _, u in ipairs(pu) do if al[bk.uf[u]] then l2[#l2 + 1] = u end end
+      pu = l2
+    end
     local ni = #pu
     local stepI = (ni > INST_CAP) and (ni / INST_CAP) or 1
     local j = 1 + ((stepI > 1) and cm.rnd() * (stepI - 1) or 0)
@@ -1070,7 +1140,7 @@ local function runDP(units, lists, lib, st, cm, W)
         local k = succKey(pc, su.half, lib)
         if k and not seen[k] then
           local u = bk.lookup[k]
-          if u then
+          if u and (not cm.allowed or cm.allowed[bk.uf[u]]) then
             local fs = fineScore(bk, bk.upat[u], su, W)
             local cc = { u = u, f = bk.uf[u], b = bk.ub[u], h = bk.uh[u], fine = fs, s = fs + unitExtras(bk, u, su, cm), key = k }
             list[#list + 1] = cc
@@ -1656,7 +1726,26 @@ end
 ---------------------------------------------------------------------------
 -- Tâches (exécutées par morceaux pour garder l'interface fluide)
 ---------------------------------------------------------------------------
+local function packKeyFor(root) return "packsOff_" .. hashStr(normRoot(root):lower()) end
+
+local function loadPackOff(root)
+  local off = {}
+  for d in (r.GetExtState(EXT_SECTION, packKeyFor(root)) or ""):gmatch("[^|]+") do off[d] = true end
+  state.packOff = off
+  state.selVersion = (state.selVersion or 0) + 1
+end
+
+local function savePackOff()
+  if not state.lib then return end
+  local t = {}
+  for d in pairs(state.packOff or {}) do t[#t + 1] = d end
+  table.sort(t)
+  r.SetExtState(EXT_SECTION, packKeyFor(state.lib.root), table.concat(t, "|"), true)
+  state.selVersion = (state.selVersion or 0) + 1
+end
+
 local function setLib(lib)
+  if lib then loadPackOff(lib.root) end
   state.lib = lib
   state.buckets, state.bucketsKey = nil, nil
   state.midiCache, state.midiCacheN = {}, 0
@@ -1678,11 +1767,11 @@ local function ensureLib(root)
   return lib
 end
 
-local function ensureBuckets(lib, filter)
-  local key = tostring(lib) .. "|" .. (filter or "")
+local function ensureBuckets(lib)
+  local key = tostring(lib)
   if state.buckets and state.bucketsKey == key then return state.buckets end
-  local B = buildBuckets(lib, filter)
-  if B.nUnits == 0 then fail("Aucune mesure exploitable (vérifie le filtre de mots-clés).") end
+  local B = buildBuckets(lib)
+  if B.nUnits == 0 then fail("Aucune mesure exploitable dans la bibliothèque.") end
   state.buckets, state.bucketsKey = B, key
   return B
 end
@@ -1717,9 +1806,15 @@ local function jobRebuild(regen)
   -- lecture des sources tout de suite (avant que le projet ne change)
   for _, t in ipairs(targets) do t.src = readSource(t.item, t.srcTake, st) end
   local lib = ensureLib(st.libRoot)
-  local B = ensureBuckets(lib, st.filter)
+  local B = ensureBuckets(lib)
+  local allowed, nAllowed = computeAllowed(lib, st.filter, state.packOff or {})
+  if nAllowed == 0 then
+    fail("Aucun groove utilisable : coche au moins une bibliothèque (et vérifie les mots-clés).")
+  end
+  applySelection(B, allowed)
   math.randomseed(st.seed)
   local cm = makeMatchCtx(st)
+  cm.allowed = allowed
   for ti, t in ipairs(targets) do
     t.res = rebuildSource(t.src, lib, B, st, cm, function(f)
       progress((ti - 1 + f) / #targets, ("Reconstruction : item %d / %d"):format(ti, #targets))
@@ -1907,28 +2002,89 @@ local function drawLibrary(busy)
   elseif root ~= "" then
     ImGui.TextColored(ctx, COL_DIM, "Index non chargé.")
   end
-  ImGui.SetNextItemWidth(ctx, -1)
-  local rv2, v2 = ImGui.InputTextWithHint(ctx, "##filter", "Filtre par mots-clés dans le chemin (ex : metal, rock, -brush)", settings.filter)
-  if rv2 then settings.filter = v2 end
-  tip("Ne pioche que dans les fichiers dont le chemin contient un des mots.\nUn mot précédé de - exclut (ex : -jazz). Vide = toute la bibliothèque.")
-  if loaded then
-    local fc = state.filterCount
-    if not fc or fc.filter ~= settings.filter or fc.lib ~= state.lib then
-      local inc, exc = parseFilter(settings.filter)
-      local n = 0
-      for _, fe in ipairs(state.lib.files) do if passFilter(fe.rel, inc, exc) then n = n + 1 end end
-      fc = { filter = settings.filter, lib = state.lib, n = n }
-      state.filterCount = fc
-    end
-    if trim(settings.filter) ~= "" then
-      ImGui.TextColored(ctx, (fc.n > 0) and COL_DIM or COL_ERR,
-        ("Filtre : %d fichiers retenus sur %d"):format(fc.n, #state.lib.files))
-    end
+end
+
+local function drawPacks(busy)
+  ImGui.SeparatorText(ctx, "2. Bibliothèques utilisées")
+  local lib = state.lib
+  if not (lib and lib.root == normRoot(settings.libRoot) and lib.packs) then
+    ImGui.TextColored(ctx, COL_DIM, "Charge ou indexe ta bibliothèque pour choisir les packs à utiliser.")
+    return
   end
+  local off = state.packOff or {}
+  state.packOff = off
+  local sum = state.selSummary
+  if not sum or sum.v ~= state.selVersion or sum.filter ~= settings.filter or sum.lib ~= lib then
+    local inc, exc = parseFilter(settings.filter)
+    local nf, np = 0, 0
+    for _, pk in ipairs(lib.packs) do if not off[pk.dir] then np = np + 1 end end
+    for _, fe in ipairs(lib.files) do
+      if not off[fe.pack.dir] and passFilter(fe.rel, inc, exc) then nf = nf + 1 end
+    end
+    sum = { v = state.selVersion, filter = settings.filter, lib = lib, nf = nf, np = np }
+    state.selSummary = sum
+  end
+  ImGui.TextColored(ctx, (sum.nf > 0) and COL_OK or COL_ERR,
+    ("%d bibliothèque(s) cochée(s) sur %d : %d grooves utilisables"):format(sum.np, #lib.packs, sum.nf))
+  ImGui.BeginDisabled(ctx, busy)
+  ImGui.SetNextItemWidth(ctx, 220)
+  local rvs, vs = ImGui.InputTextWithHint(ctx, "##packsearch", "Rechercher une bibliothèque...", state.packSearch or "")
+  if rvs then state.packSearch = vs end
+  local q = trim(state.packSearch or ""):lower()
+  local visible = {}
+  for _, pk in ipairs(lib.packs) do
+    if q == "" or pk.label:lower():find(q, 1, true) or pk.dir:lower():find(q, 1, true) then visible[#visible + 1] = pk end
+  end
+  local scope = (q ~= "") and "\n(seulement les bibliothèques affichées par la recherche)" or ""
+  ImGui.SameLine(ctx)
+  if ImGui.SmallButton(ctx, "Tout cocher") then
+    for _, pk in ipairs(visible) do off[pk.dir] = nil end
+    savePackOff()
+  end
+  tip("Coche toutes les bibliothèques." .. scope)
+  ImGui.SameLine(ctx)
+  if ImGui.SmallButton(ctx, "Tout décocher") then
+    for _, pk in ipairs(visible) do off[pk.dir] = true end
+    savePackOff()
+  end
+  tip("Décoche toutes les bibliothèques." .. scope)
+  ImGui.SameLine(ctx)
+  if ImGui.SmallButton(ctx, "Inverser") then
+    for _, pk in ipairs(visible) do off[pk.dir] = (not off[pk.dir]) or nil end
+    savePackOff()
+  end
+  tip("Inverse les coches." .. scope)
+  local flags = ImGui.TableFlags_ScrollY | ImGui.TableFlags_RowBg | ImGui.TableFlags_BordersInnerV
+  if ImGui.BeginTable(ctx, "packs", 2, flags, 0, 190) then
+    ImGui.TableSetupScrollFreeze(ctx, 0, 1)
+    ImGui.TableSetupColumn(ctx, "Bibliothèque", ImGui.TableColumnFlags_WidthStretch)
+    ImGui.TableSetupColumn(ctx, "Grooves", ImGui.TableColumnFlags_WidthFixed, 70)
+    ImGui.TableHeadersRow(ctx)
+    for _, pk in ipairs(visible) do
+      ImGui.TableNextRow(ctx)
+      ImGui.TableNextColumn(ctx)
+      local rc, vc = ImGui.Checkbox(ctx, pk.label .. "##" .. pk.dir, not off[pk.dir])
+      if rc then
+        off[pk.dir] = (not vc) or nil
+        savePackOff()
+      end
+      if ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, (pk.dir ~= "") and pk.dir or "(racine)") end
+      ImGui.TableNextColumn(ctx)
+      ImGui.Text(ctx, tostring(pk.n))
+    end
+    ImGui.EndTable(ctx)
+  end
+  ImGui.SetNextItemWidth(ctx, -1)
+  local rv2, v2 = ImGui.InputTextWithHint(ctx, "##filter", "Mots-clés en plus, facultatif (ex : -fill, ballad)", settings.filter)
+  if rv2 then settings.filter = v2 end
+  tip("Affine encore dans les bibliothèques cochées, d'après le chemin des fichiers :\n"
+    .. "un mot = ne garder que les chemins qui le contiennent ; -mot = exclure.\n"
+    .. "Ex : « -fill » enlève les fills, « verse, chorus » ne garde que couplets et refrains.")
+  ImGui.EndDisabled(ctx)
 end
 
 local function drawOptions(busy)
-  ImGui.SeparatorText(ctx, "2. Reconstruction")
+  ImGui.SeparatorText(ctx, "3. Reconstruction")
   ImGui.BeginDisabled(ctx, busy)
   if ImGui.RadioButton(ctx, "Grooves complets", settings.mode == 1) then settings.mode = 1 end
   tip("Chaque mesure (ou demi-mesure) vient d'un seul fichier : tous les éléments\nsont joués ensemble par le même batteur. Le plus réaliste.")
@@ -2103,6 +2259,7 @@ local function frame()
     ImGui.TextColored(ctx, COL_DIM, "Sélectionne un ou plusieurs items MIDI de batterie puis lance la reconstruction. Le résultat arrive dans une nouvelle prise : passe de l'une à l'autre avec T.")
     ImGui.PopTextWrapPos(ctx)
     drawLibrary(busy)
+    drawPacks(busy)
     drawOptions(busy)
     drawActions(busy)
     drawReport()
@@ -2167,7 +2324,7 @@ local M = {
   parseMIDI = parseMIDI, analyzeMidi = analyzeMidi, buildIndex = buildIndex, loadIndex = loadIndex,
   buildBuckets = buildBuckets, analyzeSource = analyzeSource, rebuildSource = rebuildSource,
   makeMatchCtx = makeMatchCtx, readSource = readSource, jobRebuild = jobRebuild, jobIndex = jobIndex,
-  settings = settings, state = state, popcount = popcount, halfWords = halfWords, classOf = classOf,
+  settings = settings, state = state, popcount = popcount, packLabel = packLabel, halfWords = halfWords, classOf = classOf,
   runSync = runSync, SPQ = SPQ, NC = NC,
 }
 if DRUMREBUILD_TEST then return M end
