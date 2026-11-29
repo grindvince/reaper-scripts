@@ -1,0 +1,192 @@
+desc:Lead/Rythmique Splitter (séparation spatiale des guitares)
+tags: guitar stem separation center extraction
+author: Vincent (grindvince)
+version: 1.0
+link: https://github.com/grindvince/reaper-scripts
+changelog: v1.0 : première version
+about:
+  # Lead/Rythmique Splitter
+  Sépare un stem de guitares stéréo en deux : ce qui est placé au centre
+  (en général le solo) et ce qui est réparti sur les côtés (en général les
+  rythmiques doublées gauche/droite).
+
+  Principe : analyse FFT avec recouvrement de 75 %. Pour chaque bande de
+  fréquence, le plugin compare l'énergie « au centre » (mid) et « sur les
+  côtés » (side), lissée dans le temps, puis applique un masque doux.
+  Lead + Rythmique = signal d'origine (null test parfait).
+
+  À utiliser sur le stem guitares (pas sur le mix complet : batterie, basse
+  et voix centrées partiraient dans le lead).
+  Ne fonctionne pas si les rythmiques sont mono/centrées, ou si le solo est
+  doublé gauche/droite. Latence = taille FFT (compensée par REAPER).
+
+slider1:1<0,2,1{2048,4096,8192}>Taille FFT
+slider2:0<-100,100,1>Position du lead (% G/D)
+slider3:0.3<0,0.95,0.01>Seuil
+slider4:2<0.5,4,0.1>Dureté du masque
+slider5:50<10,200,1>Lissage (ms)
+slider6:120<0,500,1>Coupure basse du lead (Hz)
+slider7:2<0,2,1{Lead seul (1/2),Rythmique seule (1/2),Lead 1/2 + Rythmique 3/4}>Sortie
+
+in_pin:Entrée G
+in_pin:Entrée D
+out_pin:Lead G
+out_pin:Lead D
+out_pin:Rythmique G
+out_pin:Rythmique D
+
+@init
+// --- Mémoire ---
+// Les buffers FFT ne doivent pas franchir une frontière de 65536 éléments :
+// on les place tous les deux dans le premier bloc.
+fftA = 0;          // 2*8192 éléments (lead)
+fftB = 16384;      // 2*8192 éléments (rythmique)
+win  = 65536;      // fenêtre de Hann
+inL  = win + 8192; // entrée circulaire G
+inR  = inL + 8192; // entrée circulaire D
+oLL  = inR + 8192; // overlap-add lead G
+oLR  = oLL + 8192; // overlap-add lead D
+oRL  = oLR + 8192; // overlap-add rythmique G
+oRR  = oRL + 8192; // overlap-add rythmique D
+Pm   = oRR + 8192; // énergie mid lissée par bin
+Ps   = Pm + 8200;  // énergie side lissée par bin
+eps  = pow(10, -30);
+
+function setup(size) local(i)
+(
+  N = size;
+  H = N / 4;
+  i = 0;
+  loop(N,
+    win[i] = 0.5 - 0.5 * cos(2 * $pi * i / N);
+    i += 1;
+  );
+  memset(inL, 0, 8192); memset(inR, 0, 8192);
+  memset(oLL, 0, 8192); memset(oLR, 0, 8192);
+  memset(oRL, 0, 8192); memset(oRR, 0, 8192);
+  memset(Pm, 0, 8200);  memset(Ps, 0, 8200);
+  pos = 0;
+  cnt = 0;
+  olascale = 1 / (N * 1.5); // 1/N pour l'IFFT, 1/1.5 pour Hann² à 75 %
+  pdc_delay = N;
+  pdc_bot_ch = 0;
+  pdc_top_ch = 4;
+);
+
+function update_params() local(th)
+(
+  th = (slider2 / 100 + 1) * $pi / 4;
+  gL = cos(th);
+  gR = sin(th);
+  thr = min(slider3, 0.95);
+  hard = slider4;
+  coef = exp(-H / (srate * slider5 / 1000));
+  kcut = slider6 * N / srate;
+);
+
+function process_frame()
+  local(i, idx, w, k, kn, zr, zi, ar, ai, xlr, xli, xrr, xri, mr, mi, sr2, si, m2, s2, psi, m, g)
+(
+  // 1) Fenêtrage : L en partie réelle, R en partie imaginaire
+  i = 0;
+  idx = pos;
+  loop(N,
+    w = win[i];
+    fftA[2 * i] = inL[idx] * w;
+    fftA[2 * i + 1] = inR[idx] * w;
+    idx += 1;
+    idx >= N ? (idx = 0);
+    i += 1;
+  );
+  fft(fftA, N);
+  fft_permute(fftA, N);
+
+  // 2) Masque par bin
+  k = 0;
+  loop(N / 2 + 1,
+    kn = ((k == 0) ? 0 : (N - k));
+    zr = fftA[2 * k];  zi = fftA[2 * k + 1];
+    ar = fftA[2 * kn]; ai = fftA[2 * kn + 1];
+    // séparation des spectres G et D à partir de Z = FFT(L + iR)
+    xlr = 0.5 * (zr + ar); xli = 0.5 * (zi - ai);
+    xrr = 0.5 * (zi + ai); xri = 0.5 * (ar - zr);
+    // mid/side orientés vers la position du lead
+    mr  = gL * xlr + gR * xrr; mi = gL * xli + gR * xri;
+    sr2 = gR * xlr - gL * xrr; si = gR * xli - gL * xri;
+    m2 = mr * mr + mi * mi;
+    s2 = sr2 * sr2 + si * si;
+    Pm[k] = coef * Pm[k] + (1 - coef) * m2;
+    Ps[k] = coef * Ps[k] + (1 - coef) * s2;
+    psi = 2 * Pm[k] / (Pm[k] + Ps[k] + eps) - 1;
+    m = (psi - thr) / (1 - thr);
+    m = min(max(m, 0), 1);
+    m = pow(m, hard);
+    k < kcut ? (m = 0);
+    g = 1 - m;
+    fftB[2 * k] = zr * g;  fftB[2 * k + 1] = zi * g;
+    fftA[2 * k] = zr * m;  fftA[2 * k + 1] = zi * m;
+    kn != k ? (
+      fftB[2 * kn] = ar * g; fftB[2 * kn + 1] = ai * g;
+      fftA[2 * kn] = ar * m; fftA[2 * kn + 1] = ai * m;
+    );
+    k += 1;
+  );
+
+  // 3) Retour au temporel
+  fft_ipermute(fftA, N);
+  ifft(fftA, N);
+  fft_ipermute(fftB, N);
+  ifft(fftB, N);
+
+  // 4) Overlap-add
+  i = 0;
+  idx = pos;
+  loop(N,
+    w = win[i] * olascale;
+    oLL[idx] += fftA[2 * i] * w;
+    oLR[idx] += fftA[2 * i + 1] * w;
+    oRL[idx] += fftB[2 * i] * w;
+    oRR[idx] += fftB[2 * i + 1] * w;
+    idx += 1;
+    idx >= N ? (idx = 0);
+    i += 1;
+  );
+);
+
+setup(slider1 == 0 ? 2048 : (slider1 == 1 ? 4096 : 8192));
+update_params();
+
+@slider
+newN = (slider1 == 0 ? 2048 : (slider1 == 1 ? 4096 : 8192));
+newN != N ? setup(newN);
+update_params();
+
+@sample
+inL[pos] = spl0;
+inR[pos] = spl1;
+outLL = oLL[pos]; oLL[pos] = 0;
+outLR = oLR[pos]; oLR[pos] = 0;
+outRL = oRL[pos]; oRL[pos] = 0;
+outRR = oRR[pos]; oRR[pos] = 0;
+pos += 1;
+pos >= N ? (pos = 0);
+cnt += 1;
+cnt >= H ? (
+  cnt = 0;
+  process_frame();
+);
+
+slider7 == 0 ? (
+  spl0 = outLL;
+  spl1 = outLR;
+) : (
+  slider7 == 1 ? (
+    spl0 = outRL;
+    spl1 = outRR;
+  ) : (
+    spl0 = outLL;
+    spl1 = outLR;
+    spl2 = outRL;
+    spl3 = outRR;
+  );
+);

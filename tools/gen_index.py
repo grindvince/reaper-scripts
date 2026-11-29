@@ -5,6 +5,10 @@ Usage : python tools/gen_index.py <sha_du_commit>
 Chaque dossier à la racine (sauf tools, .git, .github) est une catégorie ReaPack.
 Les versions déjà publiées dans index.xml sont conservées ; une version n'est ajoutée
 que si son numéro (@version) n'existe pas encore pour ce paquet.
+
+Scripts (.lua, .eel, .py) : en-tête en commentaires « -- @tag valeur ».
+Effets JSFX (.jsfx) : en-tête au format ReaPack « clé: valeur » (desc, author, version,
+link, changelog, provides) ; ils sont publiés avec le type « effect ».
 """
 import os
 import re
@@ -19,7 +23,33 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = {"tools", ".git", ".github"}
 
 
+JSFX_KEYS = {"desc", "author", "version", "link", "changelog", "provides", "noindex"}
+
+
+def parse_jsfx_header(path):
+    """En-tête JSFX : « clé: valeur » en début de ligne, lignes suivantes indentées = suite."""
+    tags, cur = {}, None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line.startswith("@"):
+                break
+            m = re.match(r"([A-Za-z_]\w*)\s*:\s*(.*)$", line)
+            if m:
+                key = m.group(1).lower()
+                cur = key if key in JSFX_KEYS else None
+                if cur:
+                    tags[cur] = m.group(2).strip()
+            elif cur and line.startswith(" "):
+                tags[cur] = (tags[cur] + "\n" + line.strip()).strip()
+    if "desc" in tags and "description" not in tags:
+        tags["description"] = tags["desc"]
+    return tags
+
+
 def parse_header(path):
+    if path.endswith(".jsfx"):
+        return parse_jsfx_header(path)
     tags, cur = {}, None
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -76,7 +106,7 @@ def main():
     lines = ['<?xml version="1.0" encoding="utf-8"?>',
              '<index version="1" name=%s commit=%s>' % (quoteattr(INDEX_NAME), quoteattr(sha))]
     for cat in sorted(d for d in os.listdir(ROOT) if os.path.isdir(os.path.join(ROOT, d)) and d not in SKIP):
-        files = sorted(f for f in os.listdir(os.path.join(ROOT, cat)) if f.endswith((".lua", ".eel", ".py")))
+        files = sorted(f for f in os.listdir(os.path.join(ROOT, cat)) if f.endswith((".lua", ".eel", ".py", ".jsfx")))
         if not files:
             continue
         lines.append("  <category name=%s>" % quoteattr(cat))
@@ -84,8 +114,10 @@ def main():
             tags = parse_header(os.path.join(ROOT, cat, fn))
             if "version" not in tags or "noindex" in tags:
                 continue
-            lines.append('    <reapack name=%s type="script" desc=%s>'
-                         % (quoteattr(fn), quoteattr(tags.get("description", fn))))
+            is_fx = fn.endswith(".jsfx")
+            lines.append('    <reapack name=%s type=%s desc=%s>'
+                         % (quoteattr(fn), quoteattr("effect" if is_fx else "script"),
+                            quoteattr(tags.get("description", fn))))
             if tags.get("link"):
                 lines.append("      <metadata>")
                 lines.append('        <link rel="website">%s</link>' % escape(tags["link"]))
@@ -100,7 +132,8 @@ def main():
                      % (quoteattr(tags["version"]), quoteattr(tags.get("author", USER)), quoteattr(now))]
                 if tags.get("changelog"):
                     v.append("        <changelog><![CDATA[%s]]></changelog>" % tags["changelog"])
-                v.append('        <source main="main">%s</source>' % escape(url))
+                # main="main" = action à enregistrer : seulement pour les scripts
+                v.append('        <source%s>%s</source>' % ("" if is_fx else ' main="main"', escape(url)))
                 # fichiers supplémentaires (@provides), relatifs au dossier du paquet ; [main] = action
                 for line in tags.get("provides", "").splitlines():
                     line = line.strip()

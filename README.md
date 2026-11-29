@@ -37,3 +37,23 @@ Dans les deux cas :
 **Licence du modèle.** Le modèle DrumSep (MDX23C, aufr33 & jarredou) n'a pas de licence formellement publiée par ses auteurs ; par prudence, considère-le comme réservé à un usage non commercial. Il n'est pas inclus dans ce dépôt : il est téléchargé lors de l'installation du moteur.
 
 Windows 10/11 et macOS.
+
+### Guitars / Lead-Rythmique Splitter (effet JSFX)
+
+Sépare un stem de guitares stéréo en deux : ce qui est **au centre** (en général le solo) et ce qui est **sur les côtés** (en général les rythmiques doublées gauche/droite). C'est un M/S fait bande de fréquence par bande de fréquence : le masque compare, dans chaque bande, l'énergie centrale et l'énergie latérale lissées dans le temps. **Lead + Rythmique = signal d'origine.**
+
+Après installation, l'effet apparaît dans la liste des effets sous **JS: Lead/Rythmique Splitter**. Pas de moteur à installer, pas d'IA.
+
+**Utilisation**
+- à placer sur le **stem guitares** (par exemple le stem « Other » d'une séparation), pas sur le mix complet : batterie, basse et voix, centrées, partiraient dans le lead ;
+- **Sortie** : « Lead seul », « Rythmique seule », ou les deux (lead sur 1/2, rythmique sur 3/4). Le plus simple : dupliquer la piste, une en lead, l'autre en rythmique ;
+- pour figer le résultat : clic droit sur l'item → *Apply track/take FX to items as new take*.
+
+**Réglages**
+- **Position du lead** : à décaler si le solo n'est pas pile au centre ;
+- **Seuil / Dureté** : plus haut = lead plus propre mais plus maigre ; plus bas = lead plus plein avec des restes de rythmique ;
+- **Lissage** : 40 à 60 ms en général ;
+- **Coupure basse du lead** : à monter (150-250 Hz) si les palm mutes bavent dans le lead ;
+- **Taille FFT** : 4096 par défaut ; 8192 sépare un peu mieux mais adoucit les attaques.
+
+**Limites** : la réverb ou le delay stéréo du solo part dans la rythmique ; une rythmique centrée, ou un solo doublé gauche/droite, sont mal classés. Latence égale à la taille FFT (93 ms à 44,1 kHz en 4096), compensée par REAPER.
