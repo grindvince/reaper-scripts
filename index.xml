@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="f83684ecb6e3a21d183dc9140e04266288df7546">
+<index version="1" name="grindvince" commit="cb78672555dca8a38167d5759ccd2c1769fefe29">
   <category name="AI">
     <reapack name="grindvince_ACE-Step.lua" type="script" desc="grindvince_AI : ACE-Step (génération), Audio vers MIDI, Assistant mastering">
       <metadata>
@@ -54,6 +54,20 @@ v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine
 par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
 jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/f83684ecb6e3a21d183dc9140e04266288df7546/Drums/grindvince_Drum%20Rebuilder.lua</source>
+      </version>
+      <version name="1.1" author="Vincent (grindvince)" time="2026-11-29T18:35:36Z">
+        <changelog><![CDATA[v1.1 : liste des bibliothèques à cocher au moment de la reconstruction (choix mémorisé, recherche,
+tout cocher / décocher) ; mots-clés facultatifs en plus ;
+option « Éviter les vélocités plates » (grooves programmés à vélocité fixe, repérés à
+l'indexation et signalés dans la liste des bibliothèques) ;
+option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
+par famille, ghost notes en option) ;
+cymbales supplémentaires des EZX/SDX reconnues (notes 27-32, 86, 115, 116 : réindexation
+automatique au premier lancement) ; tempo lu dans les noms de dossiers Toontrack (« 123_BPM »)
+v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
+par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
+jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/cb78672555dca8a38167d5759ccd2c1769fefe29/Drums/grindvince_Drum%20Rebuilder.lua</source>
       </version>
     </reapack>
   </category>
