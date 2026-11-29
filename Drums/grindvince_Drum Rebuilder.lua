@@ -1,8 +1,11 @@
 -- @description grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)
--- @version 1.1
+-- @version 1.2
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.2 : option « Éviter les vélocités plates » (cochée par défaut) : grooves programmés à vélocité
+--          quasi fixe repérés à l'indexation (réindexation automatique) et signalés dans la colonne
+--          « Vélocités » de la liste des bibliothèques
 --   v1.1 : liste des bibliothèques à cocher au moment de la reconstruction (choix mémorisé, recherche,
 --          tout cocher / décocher) ; mots-clés facultatifs en plus ;
 --          option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
@@ -67,7 +70,7 @@ local FILL_WORDS = { "fill" }  -- mot(s) dans le chemin d'un fichier qui le marq
 local SPQ = 12                 -- pas de grille par noire (couvre doubles croches et triolets)
 local MAX_STEPS = 128          -- mesures jusqu'à 10 noires et demie
 local MAX_BARS_PER_FILE = 256
-local INDEX_VERSION = 1
+local INDEX_VERSION = 2
 local CAND_M, CAND_K, INST_CAP, BEAM = 120, 40, 400, 80
 local NEAR = 0.6               -- poids d'un coup décalé d'un pas
 local LEAD = 1.25              -- un coup joué jusqu'à 1,25 pas en avance appartient au temps suivant
@@ -130,6 +133,7 @@ local DEFAULTS = {
   human = 100, velAdapt = 0,
   keepK = false, keepS = false, keepT = false, keepC = false,
   borrowHuman = true, useTimeSel = false, output = 1,
+  avoidFlat = true,
   trimExtra = false, trimK = true, trimS = true, trimT = true, trimHR = true, trimC = true, trimKeepGhost = true,
   wK = 1.0, wS = 1.0, wSG = 0.15, wH = 0.7, wHO = 0.35, wR = 0.6, wC = 0.35, wT = 0.7,
   tempoW = 0.15, autoThr = 0.88,
@@ -519,6 +523,33 @@ local function detectBpm(rel, mf)
   return 0
 end
 
+-- Platitude des vélocités (0 à 100) : pour la grosse caisse et pour la caisse claire (hors
+-- ghost notes), part des coups à ±2 de la vélocité la plus fréquente ; moyenne des deux familles
+-- (grosse caisse comptée dès 3 coups, caisse claire dès 2, au moins 6 coups en tout).
+local function velFlatness(mf)
+  local byClass = { [C_K] = {}, [C_S] = {} }
+  for _, n in ipairs(mf.notes) do
+    local t = byClass[classOf(n[2], n[3])]
+    if t then t[#t + 1] = n[3] end
+  end
+  if #byClass[C_K] + #byClass[C_S] < 6 then return 0 end   -- trop peu de coups pour juger
+  local sum, nf = 0, 0
+  for c, v in pairs(byClass) do
+    if #v >= ((c == C_K) and 3 or 2) then
+      local cnt, mode, best = {}, 0, -1
+      for _, x in ipairs(v) do
+        cnt[x] = (cnt[x] or 0) + 1
+        if cnt[x] > best then best, mode = cnt[x], x end
+      end
+      local near = 0
+      for _, x in ipairs(v) do if abs(x - mode) <= 2 then near = near + 1 end end
+      sum, nf = sum + near / #v, nf + 1
+    end
+  end
+  return (nf > 0) and floor(100 * sum / nf + 0.5) or 0
+end
+local FLAT_PCT = 80   -- fichier considéré comme « plat » à partir de ce score
+
 local function pitchesToStr(p)
   local keys = {}
   for k in pairs(p) do keys[#keys + 1] = k end
@@ -544,6 +575,7 @@ local function finalizeLib(lib)
       lib.packs[#lib.packs + 1] = pk
     end
     pk.n = pk.n + 1
+    if (fe.flat or 0) >= FLAT_PCT then pk.nFlat = (pk.nFlat or 0) + 1 end
     fe.pack = pk
     fe.fill = isFillPath(fe.rel)
     lib.nBars = lib.nBars + #fe.bars
@@ -567,7 +599,7 @@ local function saveIndex(lib)
   f:write("R\t", lib.root, "\n")
   f:write("D\t", lib.date or os.date("%Y-%m-%d %H:%M"), "\n")
   for _, fe in ipairs(lib.files) do
-    f:write(("F\t%s\t%d\t%d\t%.3f\t%s\n"):format(fe.rel, fe.size, fe.ppq, fe.bpm or 0, fe.pitches or ""))
+    f:write(("F\t%s\t%d\t%d\t%.3f\t%d\t%s\n"):format(fe.rel, fe.size, fe.ppq, fe.bpm or 0, fe.flat or 0, fe.pitches or ""))
     for _, b in ipairs(fe.bars) do
       f:write(("B\t%.10g\t%.10g\t%d\t%d\t%d\t%d\t%s\n"):format(b[1], b[2], b[3], b[4], b[5], b[6], b[7]))
     end
@@ -602,9 +634,10 @@ local function loadIndex(root)
         end
       end
     elseif tag == "F" then
-      local rel, size, ppq, bpm, pit = line:match("^F\t(.-)\t(%d+)\t(%d+)\t([^\t]+)\t(.*)$")
+      local rel, size, ppq, bpm, flat, pit = line:match("^F\t(.-)\t(%d+)\t(%d+)\t([^\t]+)\t(%d+)\t(.*)$")
       if rel then
-        cur = { rel = rel, size = tonumber(size), ppq = tonumber(ppq), bpm = tonumber(bpm) or 0, pitches = pit, bars = {} }
+        cur = { rel = rel, size = tonumber(size), ppq = tonumber(ppq), bpm = tonumber(bpm) or 0, flat = tonumber(flat) or 0,
+          pitches = pit, bars = {} }
         lib.files[#lib.files + 1] = cur
       else
         cur = nil
@@ -679,7 +712,7 @@ local function buildIndex(root, full)
           local oka, bars, pitches = pcall(analyzeMidi, mf)
           if oka and bars and #bars > 0 then
             lib.files[#lib.files + 1] = { rel = rel, size = size, ppq = mf.ppq, bpm = detectBpm(rel, mf),
-              pitches = pitchesToStr(pitches), bars = bars }
+              flat = velFlatness(mf), pitches = pitchesToStr(pitches), bars = bars }
             ok = true
             nNew = nNew + 1
           end
@@ -748,7 +781,7 @@ local function buildBuckets(lib)
       for k = 1, nw do vm[k] = validMask(steps, k) end
       bk = { key = key, steps = steps, nw = nw, vm = vm, half = isHalf,
         P = 0, pm = {}, pc = {}, pu = {}, sig2p = {},
-        n = 0, uf = {}, ub = {}, uh = {}, uvel = {}, ufill = {}, ubpm = {}, upat = {}, lookup = {} }
+        n = 0, uf = {}, ub = {}, uh = {}, uvel = {}, ufill = {}, ubpm = {}, upat = {}, uflat = {}, lookup = {} }
       B.map[key] = bk
       B.list[#B.list + 1] = bk
     end
@@ -778,6 +811,7 @@ local function buildBuckets(lib)
     local u = bk.n + 1
     bk.n = u
     bk.uf[u], bk.ub[u], bk.uh[u], bk.uvel[u], bk.ubpm[u], bk.upat[u] = f, b, h, vel, fe.bpm or 0, p
+    bk.uflat[u] = (fe.flat or 0) / 100
     bk.ufill[u] = fe.fill or bk.pc[(p - 1) * NC + C_T] >= 3
     local pu = bk.pu[p]
     pu[#pu + 1] = u
@@ -1030,6 +1064,10 @@ local function unitExtras(bk, u, su, cm)
   local lf = bk.ufill[u]
   if lf and not su.fill then e = e - 0.12 elseif su.fill and not lf then e = e - 0.04 end
   if su.half ~= 0 and bk.uh[u] ~= su.half then e = e - 0.02 end
+  if cm.avoidFlat then
+    local fl = bk.uflat[u] or 0
+    if fl > 0.7 then e = e - 0.3 * min(1, (fl - 0.7) / 0.25) end   -- rien sous 70, maximum à 95
+  end
   return e
 end
 
@@ -1777,7 +1815,7 @@ local function ensureBuckets(lib)
 end
 
 local function makeMatchCtx(st)
-  return { cache = {}, scratch = {}, rnd = math.random, tempoW = st.tempoW }
+  return { cache = {}, scratch = {}, rnd = math.random, tempoW = st.tempoW, avoidFlat = st.avoidFlat }
 end
 
 local function jobIndex(full)
@@ -2055,10 +2093,11 @@ local function drawPacks(busy)
   end
   tip("Inverse les coches." .. scope)
   local flags = ImGui.TableFlags_ScrollY | ImGui.TableFlags_RowBg | ImGui.TableFlags_BordersInnerV
-  if ImGui.BeginTable(ctx, "packs", 2, flags, 0, 190) then
+  if ImGui.BeginTable(ctx, "packs", 3, flags, 0, 190) then
     ImGui.TableSetupScrollFreeze(ctx, 0, 1)
     ImGui.TableSetupColumn(ctx, "Bibliothèque", ImGui.TableColumnFlags_WidthStretch)
-    ImGui.TableSetupColumn(ctx, "Grooves", ImGui.TableColumnFlags_WidthFixed, 70)
+    ImGui.TableSetupColumn(ctx, "Grooves", ImGui.TableColumnFlags_WidthFixed, 60)
+    ImGui.TableSetupColumn(ctx, "Vélocités", ImGui.TableColumnFlags_WidthFixed, 110)
     ImGui.TableHeadersRow(ctx)
     for _, pk in ipairs(visible) do
       ImGui.TableNextRow(ctx)
@@ -2071,6 +2110,18 @@ local function drawPacks(busy)
       if ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, (pk.dir ~= "") and pk.dir or "(racine)") end
       ImGui.TableNextColumn(ctx)
       ImGui.Text(ctx, tostring(pk.n))
+      ImGui.TableNextColumn(ctx)
+      local fp = floor(100 * (pk.nFlat or 0) / max(1, pk.n) + 0.5)
+      if fp >= 50 then
+        ImGui.TextColored(ctx, 0xE0A040FF, ("plates (%d %%)"):format(fp))
+      elseif fp >= 15 then
+        ImGui.TextColored(ctx, 0xD8C070FF, ("en partie (%d %%)"):format(fp))
+      else
+        ImGui.TextColored(ctx, COL_DIM, "variées")
+      end
+      if ImGui.IsItemHovered(ctx) then
+        ImGui.SetTooltip(ctx, ("%d fichier(s) sur %d à vélocités quasi fixes"):format(pk.nFlat or 0, pk.n))
+      end
     end
     ImGui.EndTable(ctx)
   end
@@ -2128,6 +2179,12 @@ local function drawOptions(busy)
     if rb then settings.borrowHuman = vb end
     tip("Les coups gardés prennent le placement et la vélocité du coup correspondant\ndans le groove choisi, quand il existe.")
   end
+  local raf, vaf = ImGui.Checkbox(ctx, "Éviter les vélocités plates", settings.avoidFlat)
+  if raf then settings.avoidFlat = vaf end
+  tip("Écarte les grooves programmés à vélocité quasi fixe (grosse caisse et caisse claire\n"
+    .. "presque toutes à la même valeur, comme dans EZX Drumkit From Hell).\n"
+    .. "Ils ne sont plus pris que si rien d'approchant n'existe ailleurs.\n"
+    .. "La colonne « Vélocités » de la liste des bibliothèques indique les packs concernés.")
   local rtr, vtr = ImGui.Checkbox(ctx, "Retirer les coups en trop", settings.trimExtra)
   if rtr then settings.trimExtra = vtr end
   tip("Ne garde des grooves que les coups qui existent aussi dans ta piste (même place, même famille) :\n"
@@ -2324,7 +2381,7 @@ local M = {
   parseMIDI = parseMIDI, analyzeMidi = analyzeMidi, buildIndex = buildIndex, loadIndex = loadIndex,
   buildBuckets = buildBuckets, analyzeSource = analyzeSource, rebuildSource = rebuildSource,
   makeMatchCtx = makeMatchCtx, readSource = readSource, jobRebuild = jobRebuild, jobIndex = jobIndex,
-  settings = settings, state = state, popcount = popcount, packLabel = packLabel, halfWords = halfWords, classOf = classOf,
+  settings = settings, state = state, popcount = popcount, packLabel = packLabel, velFlatness = velFlatness, halfWords = halfWords, classOf = classOf,
   runSync = runSync, SPQ = SPQ, NC = NC,
 }
 if DRUMREBUILD_TEST then return M end
