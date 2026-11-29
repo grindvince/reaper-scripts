@@ -17,7 +17,7 @@ Tous les scripts et effets de ce dépôt commencent par **`grindvince_`** : tape
 
 Les mises à jour arrivent ensuite par **Extensions → ReaPack → Synchronize packages**.
 
-> **Mise à jour depuis DeBleed 4.0 ou Lead/Rythmique Splitter 1.0** : les fichiers ont été renommés avec le préfixe `grindvince_`. Dans **Browse packages**, installe les nouveaux paquets, puis désinstalle les anciens (marqués obsolètes). Les raccourcis ou boutons de barre d'outils liés aux anciennes actions sont à réattribuer. Les réglages de DeBleed et son moteur sont conservés.
+> **Mise à jour depuis DeBleed 4.0 ou Lead/Rythmique Splitter 1.0** : les fichiers ont été renommés avec le préfixe `grindvince_`. Dans **Browse packages**, désinstalle d'abord les anciens paquets (marqués obsolètes) et clique sur **Apply**, puis installe les nouveaux : les deux versions de DeBleed partagent le même fichier `DeBleed_core.lua`, ReaPack refuserait de les installer en même temps. Les raccourcis ou boutons de barre d'outils liés aux anciennes actions sont à réattribuer. Les réglages de DeBleed et son moteur sont conservés.
 
 ## Scripts
 
