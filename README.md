@@ -42,6 +42,43 @@ Dans les deux cas :
 
 Windows 10/11 et macOS.
 
+### AI / grindvince_AI (génération, audio vers MIDI, mastering)
+
+Un paquet, trois actions, un moteur commun. Il faut l'extension **ReaImGui** (ReaPack → Browse packages → « ReaImGui »).
+Installe aussi l'effet **grindvince_Mastering Chain** (même catégorie AI) pour l'assistant mastering.
+
+**Moteur.** Au premier lancement, une action propose d'installer le moteur dans `Data/grindvince_AI` (dossier de ressources de REAPER), sur le même principe que DeBleed : Python privé via uv, PyTorch (CPU ou GPU NVIDIA), [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (Demucs htdemucs_ft, DrumSep), [Matchering](https://github.com/sergree/matchering), FFmpeg. Environ 1,5 Go en version processeur, 4 à 5 Go en version GPU. Rien n'est installé dans Windows : pour tout désinstaller, supprimer `Data/grindvince_AI`. Réglages (CPU ↔ GPU, réparer, arrêter le serveur ACE-Step) : lancer Audio vers MIDI ou l'Assistant mastering **sans item sélectionné**, ou le bouton « Moteur... » de la fenêtre ACE-Step.
+
+**grindvince_ACE-Step** : [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (licence MIT) piloté depuis REAPER. Installation séparée au premier lancement : il faut une carte NVIDIA et environ 15 Go (PyTorch CUDA et modèles), plus 5 Go pour le modèle « base » téléchargé à la première utilisation d'Ajouter / Compléter / Extraire. Le serveur ACE-Step tourne en arrière-plan sur `127.0.0.1:8001` ; « Arrêter le serveur ACE-Step » libère la carte graphique.
+- **Morceau** : style, paroles ou instrumental, durée (ou celle de la sélection temporelle), tempo du projet, tonalité. Nouvelle piste ; le départ est calé sur le premier temps et le premier temps fort tombe au curseur.
+- **Boucle** : 1 à 16 mesures exactes au tempo du projet, raccord sans clic (fondu à puissance constante), source en boucle, hauteur conservée.
+- **Repeindre** : refait le passage de la sélection temporelle d'un item ; le reste est conservé à l'échantillon près. Nouvelle prise de l'item.
+- **Reprise** : reprise de l'item dans le style décrit, fidélité réglable. Nouvelle prise.
+- **Ajouter une piste**, **Compléter**, **Extraire** : génère un instrument par-dessus l'item (par exemple une basse sur une batterie), ajoute plusieurs instruments, ou isole un instrument. Nouvelle piste alignée sur l'item.
+- 1 à 4 prises par demande (touche `T` pour passer de l'une à l'autre), graine réglable.
+
+**grindvince_Audio vers MIDI** : pour l'item audio sélectionné (morceau complet séparé avec Demucs, ou batterie, basse, chant seuls) :
+- tempo et premier temps fort → marqueur de tempo (la mesure commence au premier temps fort) ; boutons x2 et /2 si le tempo trouvé est la moitié ou le double ; en metal rapide, donner le tempo approximatif évite la moitié ;
+- tonalité → marqueur, accords → régions nommées (« Em », « C », « D5 »...) ;
+- basse et mélodie du chant → MIDI (hauteur par YIN) ; batterie → MIDI General MIDI canal 10 avec DrumSep (kick, caisse claire, toms regroupés par hauteur, charleston, ride, crash) ;
+- quantification réglable au moment de créer (grille, force). Les résultats sont affichés avant d'être ajoutés.
+
+**grindvince_Assistant mastering** : sélectionne le mix (un item rendu) et, au besoin, un second item : le morceau de référence (ou un fichier). Mesures : loudness intégrée, LRA, true peak, RMS, facteur de crête, corrélation, largeur du grave, équilibre en 8 bandes comparé à un profil de genre ou à la référence. Propositions à cocher, appliquées au JSFX **grindvince_Mastering Chain** (EQ, EQ dynamique, exciter, compresseur, largeur et grave mono, limiteur true peak) ; silence de début et de fin retiré de l'item. **Matchering** : mastering par référence, ajouté en nouvelle prise. Il n'y a pas de profil metal : pour du metal, compare à une référence.
+
+**Licences.** Ces scripts sont sous **GPL-3.0** (`LICENSE-GPL-3.0.txt`) : ils reprennent des algorithmes et du code d'[AI Music Studio](https://github.com/pierrecinema/ai-music-studio) v1.0.3 (pierrecinema, GPL-3.0) : grille de tempo, tonalité, accords, nettoyage des notes, boucles, calage du départ, mesures et règles du mastering, chaîne de mastering. ACE-Step 1.5 : MIT, usage commercial des morceaux générés autorisé par ses auteurs. Demucs : MIT. Matchering : GPL-3.0. DrumSep : pas de licence publiée, à considérer comme non commercial (voir DeBleed). MusicGen n'est pas utilisé (poids non commerciaux).
+
+### AI / grindvince_Mastering Chain (effet JSFX)
+
+Chaîne de mastering portée d'AI Music Studio : EQ 7 filtres → compresseur glue → largeur stéréo et grave mono → EQ dynamique → exciter → limiteur true peak (anticipation 5 ms, détection 0,5 dB sous le plafond). Réglée automatiquement par l'Assistant mastering, ou à la main. Latence fixe compensée par REAPER.
+
+### MIDI / grindvince_Musiciens (batteur, bassiste, guitariste)
+
+Ajoute trois pistes MIDI qui jouent une grille d'accords : texte (`Em | C D | Am - | B5`) ou régions d'accords du projet (celles d'Audio vers MIDI). Sur la sélection temporelle ou au curseur, au tempo et à la mesure du projet.
+- Batterie : skank beat, beat thrash, double pédale en croches ou doubles croches, galop, blast beat, breakdown demi-tempo, heavy rock, plus les styles d'AI Music Studio (rock, pop, funk, hip-hop, drum & bass, ballade) ; breaks toutes les 4 ou 8 mesures.
+- Basse : suit la grosse caisse (unisson metal), croches, doubles croches, galop, notes longues, fondamentale et quinte, octaves, walking, funk.
+- Guitare : power chords en croches ou doubles croches (palm mute), galop, suit la grosse caisse, accords tenus, et les styles d'AI Music Studio ; note la plus grave réglable (standard, drop D, drop C...).
+- Intensité, humanisation, swing, graine (« Nouvelle version »). Notes General MIDI sur le canal 10 pour la batterie. Pas d'IA, pas de moteur. GPL-3.0 (portage de `band.ts` d'AI Music Studio).
+
 ### Guitars / Lead-Rythmique Splitter (effet JSFX)
 
 Sépare un stem de guitares stéréo en deux : ce qui est **au centre** (en général le solo) et ce qui est **sur les côtés** (en général les rythmiques doublées gauche/droite). C'est un M/S fait bande de fréquence par bande de fréquence : le masque compare, dans chaque bande, l'énergie centrale et l'énergie latérale lissées dans le temps. **Lead + Rythmique = signal d'origine.**

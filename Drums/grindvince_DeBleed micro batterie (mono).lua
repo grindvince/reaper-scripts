@@ -1,4 +1,4 @@
--- @description DeBleed : micros de batterie et overheads (séparation IA)
+-- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
 -- @version 4.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
