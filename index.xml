@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="24d4fc7a961f0569fd29f571b309adfba98c6113">
+<index version="1" name="grindvince" commit="4d83e4fe718fc58dbfa702eca10dfbe8450431dc">
   <category name="Drums">
     <reapack name="DeBleed micro batterie (mono).lua" type="script" desc="DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -18,6 +18,17 @@ v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed%20micro%20batterie%20(mono).lua</source>
         <source file="DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed%20overheads.lua</source>
         <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/24d4fc7a961f0569fd29f571b309adfba98c6113/Drums/DeBleed/DeBleed_core.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <category name="Guitars">
+    <reapack name="Lead-Rythmique Splitter.jsfx" type="effect" desc="Lead/Rythmique Splitter (séparation spatiale des guitares)">
+      <metadata>
+        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
+      </metadata>
+      <version name="1.0" author="Vincent (grindvince)" time="2026-11-29T07:44:31Z">
+        <changelog><![CDATA[v1.0 : première version]]></changelog>
+        <source>https://github.com/grindvince/reaper-scripts/raw/4d83e4fe718fc58dbfa702eca10dfbe8450431dc/Guitars/Lead-Rythmique%20Splitter.jsfx</source>
       </version>
     </reapack>
   </category>
