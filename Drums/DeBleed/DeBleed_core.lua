@@ -1,8 +1,8 @@
 -- @noindex
 -- DeBleed - cœur partagé (moteur, installation, export, traitement par lot).
 -- Ce fichier n'est pas une action : il est chargé par
---   « DeBleed micro batterie (mono).lua »  -> M.run("mic")
---   « DeBleed overheads.lua »              -> M.run("overheads")
+--   « grindvince_DeBleed micro batterie (mono).lua »  -> M.run("mic")
+--   « grindvince_DeBleed overheads.lua »              -> M.run("overheads")
 
 local M = {}
 local R = reaper
@@ -95,7 +95,7 @@ local PYW      = IS_WIN and join(D, "venv", "Scripts", "pythonw.exe") or PY
 -- Moteur Python (écrit dans Data/DeBleed à chaque lancement)
 ---------------------------------------------------------------------------
 local ENGINE_CODE = [==[
-# Moteur DeBleed - généré par le script REAPER "DeBleed micro batterie (mono)"
+# Moteur DeBleed - généré par le script REAPER "grindvince_DeBleed micro batterie (mono)"
 # Séparation DrumSep (MDX23C) via audio-separator, en lot : le modèle n'est chargé qu'une fois.
 # Pour chaque micro : rééchantillonnage en phase linéaire vers 44,1 kHz, séparation,
 # retour à la fréquence d'origine, contrôle d'alignement, mono si la source est mono.

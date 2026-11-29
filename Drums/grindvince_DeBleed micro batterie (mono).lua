@@ -1,14 +1,16 @@
 -- @description DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.0
+-- @version 4.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.1 : scripts renommés avec le préfixe grindvince_ (actions « grindvince_DeBleed ... ») ;
+--          réattribuer raccourcis/boutons et désinstaller l'ancien paquet DeBleed (obsolète) dans ReaPack
 --   v4.0 : nouvelle action « DeBleed overheads » : sépare un overhead ou un room en pistes Kick, Snare, Toms,
 --          Cymbales et Reste (dossier sous la piste ; éléments + Reste = original exact) ; cœur commun aux deux actions
 --   v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
 --   v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées
 -- @provides
---   [main] DeBleed overheads.lua
+--   [main] grindvince_DeBleed overheads.lua
 --   DeBleed/DeBleed_core.lua
 -- @about
 --   Deux actions basées sur le modèle IA DrumSep (MDX23C, aufr33 & jarredou) :

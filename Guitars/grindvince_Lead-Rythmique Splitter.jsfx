@@ -1,9 +1,11 @@
-desc:Lead/Rythmique Splitter (séparation spatiale des guitares)
+desc:grindvince_Lead/Rythmique Splitter (séparation spatiale des guitares)
 tags: guitar stem separation center extraction
 author: Vincent (grindvince)
-version: 1.0
+version: 1.1
 link: https://github.com/grindvince/reaper-scripts
-changelog: v1.0 : première version
+changelog:
+  v1.1 : renommé avec le préfixe grindvince_ (désinstaller l'ancien paquet obsolète dans ReaPack)
+  v1.0 : première version
 about:
   # Lead/Rythmique Splitter
   Sépare un stem de guitares stéréo en deux : ce qui est placé au centre

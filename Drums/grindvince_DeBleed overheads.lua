@@ -1,7 +1,7 @@
 -- @noindex
 -- DeBleed overheads : sépare chaque item sélectionné (overheads, room...) en pistes enfants
 -- Kick, Snare, Toms, Cymbales et Reste. Fait partie du paquet « DeBleed » (voir
--- « DeBleed micro batterie (mono).lua »).
+-- « grindvince_DeBleed micro batterie (mono).lua »).
 
 local sep = package.config:sub(1, 1)
 local dir = (({ reaper.get_action_context() })[2] or ""):match("^(.*)[/\\]") or "."
