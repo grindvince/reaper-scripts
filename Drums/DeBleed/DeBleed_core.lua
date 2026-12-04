@@ -387,51 +387,135 @@ def lowpass_zp(x, sr, fc):
     return sosfiltfilt(sos, x, axis=0)
 
 
-def gate_gain(key, sr, p):
-    """Gain de porte (0..1) à partir de l'élément isolé par l'IA (key, mono).
-    - un coup ouvre la porte s'il monte à moins de « onset_db » du coup le plus fort ;
-    - la porte reste ouverte tant que la queue du coup n'est pas descendue « tail_db » sous le pic
-      de CE coup : les résonances du fût sont conservées, puis la porte se referme en douceur
-      (hold puis release exponentiel) ;
-    - pré-ouverture (attack_ms) : rien n'est coupé de l'attaque (traitement hors temps réel)."""
+def env_db(sig, sr, env_ms):
+    """Enveloppe d'énergie lissée aller-retour (aucun retard), en dB."""
     import numpy as np
     from scipy.signal import lfilter
-    from scipy import ndimage
+    a = np.exp(-1.0 / (max(float(env_ms), 0.1) * 1e-3 * sr))
+    e = lfilter([1 - a], [1, -a], sig.astype("float64") ** 2)
+    e = lfilter([1 - a], [1, -a], e[::-1])[::-1]
+    return 10.0 * np.log10(np.maximum(e, 1e-20))
+
+
+def gate_levels(dk, dx, ons, others, sr):
+    """Niveaux sur une enveloppe de clé dk (et de l'original dx) : crête de chaque coup, référence (médiane des
+    coups à moins de 10 dB du plus fort) et résidu de repisse (niveau de la clé juste après les coups des AUTRES
+    éléments, quand l'IA les a retirés : au moins 6 dB de plus que sur l'élément lui-même ; 80e centile)."""
+    import numpy as np
+    n = len(dk)
+    look, w20 = max(1, int(0.03 * sr)), int(0.02 * sr)
+    pkp = np.array([o + int(np.argmax(dk[o:min(n, o + look)])) for o in ons], dtype=np.int64)
+    pk = dk[pkp]
+    strong = pk >= pk.max() - 10.0                         # coups forts : l'élément domine sa propre piste IA
+    ref = float(np.median(pk[strong]))
+    # ce que l'IA retire d'habitude sur l'élément (souvent ~0 dB) : la repisse, c'est au moins 6 dB de plus
+    base = float(np.median([float(dx[o:min(n, o + w20)].max()) - float(dk[o:min(n, o + w20)].max())
+                            for o in np.asarray(ons)[strong]]))
+    r = []
+    for o in others:
+        kr = float(dk[o:min(n, o + w20)].max())
+        if float(dx[o:min(n, o + w20)].max()) - kr >= base + 6.0:
+            r.append(kr)
+    residual = float(np.percentile(r, 80)) if len(r) >= 4 else None
+    return pkp, pk, ref, residual
+
+
+def gate_gain(key, sr, p, orig, band_hz=0):
+    """Porte en sidechain sur l'élément isolé par l'IA (key, mono) : gain 0..1 à appliquer au son d'origine.
+    - coups : même détecteur que le rendu Spike, sur la clé pleine bande ; un vrai coup est un endroit où l'IA
+      garde le niveau d'origine comme sur les coups forts ; il ouvre la porte s'il monte à moins de « onset_db » des coups
+      forts et nettement au-dessus de la repisse ;
+    - fermeture : seuil placé automatiquement juste au-dessus du résidu de repisse laissé par l'IA (mesuré
+      pendant les coups des autres éléments), borné entre 12 dB et « tail_db » sous les coups forts : queues et
+      résonances gardées tant qu'elles dépassent la repisse, puis la porte se ferme vraiment (hold, release) ;
+    - band_hz > 0 (rendu hybride) : la fermeture suit les aigus de la clé (au-dessus de band_hz) : les aigus
+      d'origine ne restent ouverts que tant que l'élément a lui-même des aigus (attaque, timbre), pas pendant sa queue grave ;
+    - pré-ouverture (attack_ms) : rien n'est coupé de l'attaque (traitement hors temps réel).
+    Renvoie (gain, part du temps ouverte, seuil de fermeture en dB sous les coups forts)."""
+    import numpy as np
     n = len(key)
     floor = 10.0 ** (-float(p.get("range_db", 60)) / 20.0)
-    k = key.astype("float64")
-    a = np.exp(-1.0 / (max(float(p.get("env_ms", 5)), 0.1) * 1e-3 * sr))
-    env = lfilter([1 - a], [1, -a], k * k)                  # lissage aller...
-    env = lfilter([1 - a], [1, -a], env[::-1])[::-1]       # ...et retour : enveloppe sans retard
-    db = 10.0 * np.log10(np.maximum(env, 1e-20))
-    top = float(db.max())
-    if top < -100:
-        return np.full(n, floor), 0.0
-    onset = float(p.get("onset_db", 40))
-    tail = float(p.get("tail_db", 45))
-    t_hi = top - onset
-    lab, nseg = ndimage.label(db > t_hi - tail)             # zones d'activité (seuil bas)
-    if nseg == 0:
-        return np.full(n, floor), 0.0
-    ids = np.arange(1, nseg + 1)
-    peaks = np.concatenate([[-1e9], np.asarray(ndimage.maximum(db, lab, index=ids), dtype="float64")])
-    ppos = np.concatenate([[-1], np.asarray(ndimage.maximum_position(db, lab, index=ids))[:, 0]])
+    closed = (np.full(n, floor), 0.0, 0.0)
+    env_ms = float(p.get("env_ms", 5))
+    tail = float(p.get("tail_db", 35))
+    margin = float(p.get("margin_db", 6))
+    dkf = env_db(key, sr, env_ms)
+    if float(dkf.max()) < -100:
+        return closed
+    hits = detect_hits(key, sr, p)
+    if not hits:
+        return closed
+    cand = np.array([o for o, _ in hits], dtype=np.int64)
+    dxf = env_db(orig, sr, env_ms)
+    # vrai coup de l'élément : l'IA garde le niveau d'origine comme sur les coups forts (à 6 dB près) ;
+    # sinon c'est un reste de repisse laissé par l'IA, qui sert à mesurer le résidu
+    w20 = int(0.02 * sr)
+    kpk = np.array([float(dkf[o:min(n, o + w20)].max()) for o in cand])
+    removed = np.array([float(dxf[o:min(n, o + w20)].max()) for o in cand]) - kpk
+    lim = float(np.median(removed[kpk >= kpk.max() - 10.0])) + 6.0
+    ons = cand[removed < lim]
+    if len(ons) == 0:
+        return closed
+    others = list(cand[removed >= lim])
+    oh = detect_hits(orig, sr, {"onset_db": 50, "spike_rise_db": 6, "spike_gap_ms": 20,
+                                "spike_hp_hz": 150, "spike_win_ms": 5})
+    tol = int(0.012 * sr)
+    for o, _ in oh:                                        # coups de l'original qui ne sont pas l'élément
+        j = int(np.searchsorted(cand, o))
+        if not ((j < len(cand) and cand[j] - o <= tol) or (j > 0 and o - cand[j - 1] <= tol)):
+            others.append(o)
+    others.sort()
+
+    def thresholds(ref, residual):
+        t_close = ref - tail if residual is None else residual + margin
+        t_close = min(max(t_close, ref - tail), ref - 12.0)
+        res_floor = (residual if residual is not None else ref - tail - margin) + 3.0
+        return t_close, res_floor
+
+    # acceptation des coups : pleine bande (la plus fiable)
+    pkp, pk, ref, residual = gate_levels(dkf, dxf, ons, others, sr)
+    t_close_f, res_floor_f = thresholds(ref, residual)
+    t_hit = max(ref - float(p.get("onset_db", 30)), res_floor_f + 5.0)
+    ok = pk >= t_hit
+    if not ok.any():
+        return closed
+    ons = ons[ok]
+    depth = ref - t_close_f
+    # fermeture : pleine bande (porte) ou aigus de la clé (hybride)
+    if band_hz and band_hz > 0:
+        from scipy.signal import butter, sosfiltfilt
+        sos = butter(2, min(float(band_hz), 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
+        dk = env_db(sosfiltfilt(sos, key.astype("float64")), sr, env_ms)
+        dx = env_db(sosfiltfilt(sos, orig.astype("float64")), sr, env_ms)
+        pkp, pk, ref_c, residual_c = gate_levels(dk, dx, ons, others, sr)
+        t_close, res_floor = thresholds(ref_c, residual_c)
+        depth = ref_c - t_close
+    else:
+        dk = dkf
+        pkp, pk = pkp[ok], pk[ok]
+        t_close, res_floor = t_close_f, res_floor_f
+    is_open = (dkf > max(t_close_f + 6.0, t_hit)) & (dk > t_close + 6.0)   # coup non détecté mais net
+    for i in range(len(ons)):
+        stop = int(ons[i + 1]) if i + 1 < len(ons) else n
+        c = max(min(t_close, float(pk[i]) - 10.0), res_floor)
+        start = max(int(pkp[i]), int(ons[i]))
+        below = np.flatnonzero(dk[start:stop] < c) if stop > start else np.array([0])
+        end = start + (int(below[0]) if len(below) else stop - start)
+        is_open[ons[i]:max(end, int(ons[i]) + 1)] = True
     idx = np.arange(n)
-    seg_peak = peaks[lab]
-    is_open = (lab > 0) & (seg_peak > t_hi) & ((idx <= ppos[lab]) | (db > seg_peak - tail))
     last = np.maximum.accumulate(np.where(is_open, idx, -1))
     since = np.where(last >= 0, idx - last, np.inf)        # temps depuis la dernière ouverture
     nxt = np.where(is_open, idx, 4 * n)
     nxt = np.minimum.accumulate(nxt[::-1])[::-1]
     until = (nxt - idx).astype("float64")                  # temps avant la prochaine ouverture
-    hold = float(p.get("hold_ms", 40)) * 1e-3 * sr
-    rel = max(float(p.get("release_ms", 150)) * 1e-3 * sr, 1.0)
+    hold = float(p.get("hold_ms", 15)) * 1e-3 * sr
+    rel = max(float(p.get("release_ms", 40)) * 1e-3 * sr, 1.0)
     with np.errstate(over="ignore", invalid="ignore"):
         g_rel = np.where(since <= hold, 1.0, np.exp(-(since - hold) / rel))
     att = max(float(p.get("attack_ms", 2)) * 1e-3 * sr, 1.0)
     g_att = np.clip(1.0 - until / att, 0.0, 1.0)
     g = np.nan_to_num(np.maximum(g_rel, g_att))
-    return floor + (1.0 - floor) * g, float(np.mean(g > 0.5))
+    return floor + (1.0 - floor) * g, float(np.mean(g > 0.5)), depth
 
 
 def detect_hits(key, sr, p):
@@ -574,23 +658,25 @@ def process_task(sep, t, i, tmp, st):
     if lag:
         ys = [shift(y, lag) for y in ys]
     render = t.get("render") or "ia"
-    open_pct, nhits = -1, -1
+    open_pct, nhits, depth = -1, -1, 0
     if render == "spike" and len(ys) == 1:
         hits = detect_hits(ys[0].mean(axis=1), sr, t.get("gate") or {})
         nhits = len(hits)
         ys[0] = spike_track(hits, n, sr)[:, None]
         print("Piste %d : piste spike, %d coups detectes" % (i, nhits))
     elif render in ("hybride", "porte") and len(ys) == 1:
-        g, opened = gate_gain(ys[0].mean(axis=1), sr, t.get("gate") or {})
+        fc = float(t.get("xover") or 1500)
+        g, opened, depth = gate_gain(ys[0].mean(axis=1), sr, t.get("gate") or {}, x.mean(axis=1),
+                                     fc if render == "hybride" else 0)
         open_pct = int(round(100 * opened))
         if render == "porte":
             # 100 % porte : le son d'origine, ouvert et fermé par l'élément isolé
             ys[0] = (x * g[:, None]).astype("float32")
         else:
-            # hybride : graves/médiums de l'IA + aigus d'origine ouverts seulement sur les coups
-            fc = float(t.get("xover") or 1500)
+            # hybride : graves/médiums de l'IA + aigus d'origine, ouverts tant que l'élément a des aigus
             ys[0] = (lowpass_zp(ys[0], sr, fc) + g[:, None] * (x - lowpass_zp(x, sr, fc))).astype("float32")
-        print("Piste %d : rendu %s, porte ouverte %d %% du temps" % (i, render, open_pct))
+        print("Piste %d : rendu %s, porte ouverte %d %% du temps, seuil auto %.0f dB sous les coups forts"
+              % (i, render, open_pct, depth))
     subtype = output_subtype(t)
     clipped = 0
     outs = list(zip([o["output"] for o in t["outputs"]], ys))
@@ -607,7 +693,7 @@ def process_task(sep, t, i, tmp, st):
     print("Piste %d : %d Hz, %s, %d fichier(s), decalage corrige %+d echantillon(s), alignement %s%s"
           % (i, sr, subtype, len(outs), lag, "verifie" if verified else "non verifiable (piste quasi vide)",
              ", ECRETAGE au-dessus de 0 dBFS" if clipped else ""))
-    return "%d|%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct, nhits)
+    return "%d|%d|%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct, nhits, int(round(depth)))
 
 
 def run_batch(job_path):
@@ -997,23 +1083,26 @@ local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte", spike
 local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
                          hihat = "ia", ride = "ia", crash = "ia", cymbals = "ia" }
 
--- Porte guidée par l'IA, par élément (modifiable ici) :
---   onset_db   : un coup ouvre la porte s'il monte à moins de X dB du coup le plus fort (ghost notes comprises)
---   tail_db    : la porte reste ouverte tant que la queue n'est pas descendue X dB sous le pic du coup
+-- Porte guidée par l'IA, par élément (modifiable ici). Le seuil de fermeture est automatique : juste au-dessus
+-- de la repisse que l'IA a laissée (mesurée sur la piste), borné entre 12 dB et « tail_db » sous les coups forts.
+--   onset_db   : un coup ouvre la porte s'il monte à moins de X dB des coups forts (ghost notes comprises)
+--   tail_db    : profondeur maximale de queue gardée sous les coups forts (résonances des fûts)
+--   margin_db  : marge du seuil de fermeture au-dessus de la repisse mesurée (plus haut = porte plus serrée)
 --   hold_ms    : maintien après la fin de la queue ; release_ms : fermeture progressive (exponentielle)
 --   attack_ms  : pré-ouverture avant le coup ; range_db : atténuation porte fermée
 --   xover      : fréquence de partage du rendu hybride (Hz) : en dessous l'IA, au-dessus l'original porté
+--                (en hybride, la porte suit les aigus de l'élément isolé)
 --   spike_rise_db / spike_gap_ms : rendu Spike, montée minimale (dB en 4 ms) et écart minimal entre deux coups
 --   spike_hp_hz : rendu Spike, passe-haut appliqué avant la détection (retire le corps grave : roulements nets)
 --   spike_win_ms : rendu Spike, fenêtre de l'enveloppe de détection (courte = suit les roulements serrés)
 local GATE_PARAMS = {
-  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
-  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
-  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
-  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
-  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
+  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
+  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, hold_ms = 30, release_ms = 80, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
+  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
+  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
 }
 
 local function stored_render(track)
@@ -1150,7 +1239,7 @@ end
 local function gate_json(g)
   if not g then return "null" end
   local parts = {}
-  for _, k in ipairs({ "onset_db", "tail_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
+  for _, k in ipairs({ "onset_db", "tail_db", "margin_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
                         "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
@@ -1496,7 +1585,12 @@ local function finish()
   local gated = {}
   for _, j in ipairs(tasks) do
     if j.open_pct and j.open_pct >= 0 then
-      gated[#gated + 1] = ("- %s : %s, porte ouverte %d %% du temps"):format(j.tname, RENDER_TXT[j.render], j.open_pct)
+      if (j.depth or 0) > 0 then
+        gated[#gated + 1] = ("- %s : %s, porte ouverte %d %% du temps (seuil auto : %d dB sous les coups forts)"):format(
+          j.tname, RENDER_TXT[j.render], j.open_pct, j.depth)
+      else
+        gated[#gated + 1] = ("- %s : %s, aucun coup de l'élément trouvé : porte fermée"):format(j.tname, RENDER_TXT[j.render])
+      end
     end
   end
   for _, j in ipairs(tasks) do
@@ -1537,8 +1631,8 @@ local function handle_results(st)
       local d, f = st["done_" .. i], st["fail_" .. i]
       if d then
         j.closed = true
-        local lag, _, clip, openp, nh = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)$")
-        j.open_pct, j.nhits = tonumber(openp), tonumber(nh)
+        local lag, _, clip, openp, nh, dep = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)|?(%-?%d*)$")
+        j.open_pct, j.nhits, j.depth = tonumber(openp), tonumber(nh), tonumber(dep)
         local importer = (mode == "overheads") and import_oh or ((j.render == "spike") and import_spike or import_mic)
         local ok, err = pcall(importer, j)
         if ok then

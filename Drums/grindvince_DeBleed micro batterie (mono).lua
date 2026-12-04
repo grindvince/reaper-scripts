@@ -1,8 +1,14 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.4
+-- @version 4.5
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.5 : porte corrigée (rendus Porte et Hybride) : elle restait ouverte presque tout le temps. La piste IA
+--          sert de clé de sidechain avec un seuil automatique placé juste au-dessus de la repisse que l'IA a
+--          laissée (mesurée sur chaque piste) : queues et résonances gardées tant qu'elles dépassent la
+--          repisse, puis vraie fermeture entre les coups. En hybride, les aigus d'origine suivent les aigus
+--          de l'élément isolé (clic du kick, timbre de la caisse claire) et non sa queue grave. Le résumé
+--          affiche le seuil retenu pour chaque piste
 --   v4.4 : rendu Spike plus fiable sur les roulements et les doubles : passe-haut (sans décalage) appliqué
 --          avant la détection (200 Hz pour kick, caisse claire et toms ; 1 kHz pour les cymbales), enveloppe
 --          de détection plus courte pour les fûts, départ du coup recalé plus finement ; un coup placé pile
