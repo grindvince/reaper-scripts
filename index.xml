@@ -1,33 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="9bb3712cdae6ab19afa1694b5a9957363b7f2245">
-  <category name="AI">
-    <reapack name="grindvince_ACE-Step.lua" type="script" desc="grindvince_AI : ACE-Step (génération), Audio vers MIDI, Assistant mastering">
-      <metadata>
-        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
-      </metadata>
-      <version name="1.0" author="Vincent (grindvince)" time="2026-11-29T09:44:29Z">
-        <changelog><![CDATA[v1.0 : première version : ACE-Step 1.5 dans REAPER (morceau, boucle, repeindre la sélection, reprise,
-ajouter / compléter / extraire une piste), Audio vers MIDI (tempo, tonalité, accords, basse, batterie),
-Assistant mastering (mesures, règles d'AI Music Studio, Matchering) ; moteur commun grindvince_AI]]></changelog>
-        <source main="main">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_ACE-Step.lua</source>
-        <source file="grindvince_Audio vers MIDI.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_Audio%20vers%20MIDI.lua</source>
-        <source file="grindvince_Assistant mastering.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_Assistant%20mastering.lua</source>
-        <source file="grindvince_AI/gv_core.lua">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_AI/gv_core.lua</source>
-        <source file="grindvince_AI/gv_engine.py">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_AI/gv_engine.py</source>
-        <source file="grindvince_AI/gv_dsp.py">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_AI/gv_dsp.py</source>
-      </version>
-    </reapack>
-    <reapack name="grindvince_Mastering Chain.jsfx" type="effect" desc="grindvince_Mastering Chain (EQ, EQ dynamique, exciter, compresseur, stéréo, limiteur true peak)">
-      <metadata>
-        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
-      </metadata>
-      <version name="1.0" author="Vincent (grindvince)" time="2026-11-29T09:44:29Z">
-        <changelog><![CDATA[v1.0 : première version : chaîne de mastering d'AI Music Studio portée en JSFX, réglée par
-l'action « grindvince_Assistant mastering »]]></changelog>
-        <source>https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/AI/grindvince_Mastering%20Chain.jsfx</source>
-      </version>
-    </reapack>
-  </category>
+<index version="1" name="grindvince" commit="5578c6f35364f41787f3fdc03b1d65c9ff271e7c">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -150,18 +122,6 @@ jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
         <changelog><![CDATA[v1.1 : renommé avec le préfixe grindvince_ (désinstaller l'ancien paquet obsolète dans ReaPack)
 v1.0 : première version]]></changelog>
         <source>https://github.com/grindvince/reaper-scripts/raw/f1c9e969db05adff1f3a2d5e4ae9c0120acb9352/Guitars/grindvince_Lead-Rythmique%20Splitter.jsfx</source>
-      </version>
-    </reapack>
-  </category>
-  <category name="MIDI">
-    <reapack name="grindvince_Musiciens.lua" type="script" desc="grindvince_Musiciens : batteur, bassiste et guitariste en MIDI (styles rock et metal)">
-      <metadata>
-        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
-      </metadata>
-      <version name="1.0" author="Vincent (grindvince)" time="2026-11-29T09:44:29Z">
-        <changelog><![CDATA[v1.0 : première version : portage des musiciens d'AI Music Studio (band.ts) + styles metal
-(skank beat, double pédale, galop, blast beat, breakdown ; basse et guitare qui suivent la grosse caisse)]]></changelog>
-        <source main="main">https://github.com/grindvince/reaper-scripts/raw/dfbc0d2352a3839e235e57a8b53ae6b1ec006375/MIDI/grindvince_Musiciens.lua</source>
       </version>
     </reapack>
   </category>
