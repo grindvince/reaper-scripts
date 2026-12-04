@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.3
+-- @version 4.4
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.4 : rendu Spike plus fiable sur les roulements et les doubles : passe-haut (sans décalage) appliqué
+--          avant la détection (200 Hz pour kick, caisse claire et toms ; 1 kHz pour les cymbales), enveloppe
+--          de détection plus courte pour les fûts, départ du coup recalé plus finement ; un coup placé pile
+--          au début de l'item est maintenant détecté
 --   v4.3 : 4e rendu « Spike » : piste « <piste> - Spike » créée sous la piste, une impulsion par coup détecté
 --          sur l'élément isolé (départ précis à l'échantillon, dynamique conservée, coup le plus fort à -1 dBFS),
 --          sans envoi vers le master et envoyée sur les entrées 3/4 de la piste : pour piloter une porte en

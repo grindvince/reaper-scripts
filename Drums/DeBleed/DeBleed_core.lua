@@ -436,18 +436,30 @@ def gate_gain(key, sr, p):
 
 def detect_hits(key, sr, p):
     """Coups de l'élément isolé : liste de (échantillon de départ, niveau crête).
-    - détection sur une enveloppe « crête glissante » de 12 ms (pas d'ondulation, même sur un kick à 50 Hz) :
-      un nouveau coup = montée d'au moins « spike_rise_db » en 4 ms, à moins de « onset_db » du coup le plus fort,
-      au moins « spike_gap_ms » après le précédent (doubles grosses caisses, flas, roulements) ;
-    - départ précis à l'échantillon : premier point où le signal dépasse le niveau de la queue précédente
-      de 15 % de la hauteur du nouveau coup."""
+    - passe-haut à phase nulle (« spike_hp_hz ») avant toute détection : retire le corps grave qui s'étale
+      d'un coup à l'autre (roulements, doubles grosses caisses) et garde l'attaque, sans décalage dans le temps ;
+    - enveloppe : énergie lissée sur 0,5 ms puis crête glissante sur « spike_win_ms » (5 ms pour les fûts :
+      suit les roulements serrés ; 12 ms pour les cymbales) ;
+    - un nouveau coup = montée d'au moins « spike_rise_db » en 4 ms, à moins de « onset_db » du coup le plus fort,
+      au moins « spike_gap_ms » après le précédent ;
+    - départ précis à l'échantillon : premier point où le signal filtré dépasse le niveau des 6 ms précédentes
+      de 30 % de la hauteur du nouveau coup ; la crête (dynamique du spike) est lue sur le signal filtré ;
+    - 20 ms de silence ajoutés devant : un coup pile au début de l'item (item coupé juste avant) est détecté."""
     import numpy as np
     from scipy import ndimage
-    k = key.astype("float64")
+    from scipy.signal import butter, sosfiltfilt, lfilter
+    pad = int(0.02 * sr)
+    k = np.concatenate([np.zeros(pad), key.astype("float64")])
+    hp = float(p.get("spike_hp_hz", 0) or 0)
+    if hp > 0:
+        sos = butter(2, min(hp, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
+        k = sosfiltfilt(sos, k)
     n = len(k)
     ak = np.abs(k)
-    S = max(3, int(0.012 * sr))
-    env = ndimage.maximum_filter1d(ak, size=S, origin=(S - 1) // 2)   # crête sur les 12 ms passées
+    a = np.exp(-1.0 / (0.0005 * sr))
+    rms = np.sqrt(np.maximum(lfilter([1.0 - a], [1.0, -a], k * k), 0.0))
+    S = max(3, int(float(p.get("spike_win_ms", 12) or 12) * 1e-3 * sr))
+    env = ndimage.maximum_filter1d(rms, size=S, origin=(S - 1) // 2)  # crête sur la fenêtre passée
     db = 20.0 * np.log10(np.maximum(env, 1e-10))
     top = float(db.max())
     if top < -100:
@@ -462,9 +474,11 @@ def detect_hits(key, sr, p):
     starts = cand[np.concatenate([[True], np.diff(cand) > w])]      # début de chaque montée
     hits, last = [], -10 * gap
     look = int(0.02 * sr)
+    pre_n = int(0.006 * sr)
     for st in starts:
         a0 = max(0, st - w)
-        tail = float(env[max(0, a0 - 1)])                          # niveau juste avant la montée
+        pre = ak[max(0, a0 - pre_n):a0]
+        tail = float(pre.max()) if len(pre) else 0.0               # niveau juste avant la montée
         seg = ak[a0:min(n, st + look)]
         if len(seg) == 0:
             continue
@@ -472,11 +486,11 @@ def detect_hits(key, sr, p):
         pk = float(seg[pk_i])
         if pk <= tail:
             continue
-        above = np.flatnonzero(seg[:pk_i + 1] >= tail + 0.15 * (pk - tail))
+        above = np.flatnonzero(seg[:pk_i + 1] >= tail + 0.3 * (pk - tail))
         onset = a0 + (int(above[0]) if len(above) else pk_i)
         if onset - last < gap:                                     # même coup détecté deux fois
             continue
-        hits.append((onset, pk))
+        hits.append((max(0, onset - pad), pk))
         last = onset
     return hits
 
@@ -990,14 +1004,16 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   attack_ms  : pré-ouverture avant le coup ; range_db : atténuation porte fermée
 --   xover      : fréquence de partage du rendu hybride (Hz) : en dessous l'IA, au-dessus l'original porté
 --   spike_rise_db / spike_gap_ms : rendu Spike, montée minimale (dB en 4 ms) et écart minimal entre deux coups
+--   spike_hp_hz : rendu Spike, passe-haut appliqué avant la détection (retire le corps grave : roulements nets)
+--   spike_win_ms : rendu Spike, fenêtre de l'enveloppe de détection (courte = suit les roulements serrés)
 local GATE_PARAMS = {
-  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25 },
-  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12 },
-  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30 },
-  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20 },
-  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
-  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
-  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
+  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
+  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
+  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
+  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
+  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
 }
 
 local function stored_render(track)
@@ -1135,7 +1151,7 @@ local function gate_json(g)
   if not g then return "null" end
   local parts = {}
   for _, k in ipairs({ "onset_db", "tail_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
-                        "spike_rise_db", "spike_gap_ms" }) do
+                        "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
   return "{" .. table.concat(parts, ", ") .. "}"

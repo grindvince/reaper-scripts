@@ -30,7 +30,7 @@ Séparation IA de la batterie avec le modèle **DrumSep**. Le paquet installe de
 - **DeBleed** : l'élément isolé par l'IA, seul ;
 - **Hybride** : graves et médiums de l'IA + aigus d'origine, ouverts seulement sur les coups (garde le clic du kick et l'attaque des toms) ;
 - **Porte** : le son d'origine sur tout le spectre, ouvert et fermé par l'élément isolé ; la porte suit la queue de chaque coup, les résonances sont conservées.
-- **Spike** : une piste « <piste> - Spike » est créée sous la piste, avec une impulsion par coup (départ précis, dynamique conservée). Elle n'est pas envoyée au master mais sur les entrées 3/4 de la piste : il suffit de régler la porte (Drum Gate 2…) ou le déclencheur (Trigger 2…) sur son entrée sidechain externe.
+- **Spike** : une piste « <piste> - Spike » est créée sous la piste, avec une impulsion par coup (départ précis, dynamique conservée). Elle n'est pas envoyée au master mais sur les entrées 3/4 de la piste : il suffit de régler la porte (Drum Gate 2…) ou le déclencheur (Trigger 2…) sur son entrée sidechain externe. Un passe-haut est appliqué avant la détection (200 Hz sur les fûts, 1 kHz sur les cymbales) : le corps grave ne « bave » plus d'un coup à l'autre, les roulements et les doubles grosses caisses sont détectés coup par coup. Réglages modifiables dans `GATE_PARAMS` (`spike_hp_hz`, `spike_win_ms`) de `DeBleed/DeBleed_core.lua`.
 
 Les choix sont mémorisés dans chaque piste du projet ; les réglages de la porte par élément sont en tête de `DeBleed/DeBleed_core.lua` (`GATE_PARAMS`).
 
