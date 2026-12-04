@@ -377,6 +377,63 @@ def output_subtype(t):
     return "PCM_24"
 
 
+# ---------------------------------------------------------------- porte guidée par l'IA
+
+def lowpass_zp(x, sr, fc):
+    """Passe-bas à phase nulle (aller-retour) : aucun décalage, et x - lowpass(x) = passe-haut complémentaire."""
+    from scipy.signal import butter, sosfiltfilt
+    fc = min(float(fc), 0.45 * sr)
+    sos = butter(2, fc / (sr / 2.0), btype="low", output="sos")
+    return sosfiltfilt(sos, x, axis=0)
+
+
+def gate_gain(key, sr, p):
+    """Gain de porte (0..1) à partir de l'élément isolé par l'IA (key, mono).
+    - un coup ouvre la porte s'il monte à moins de « onset_db » du coup le plus fort ;
+    - la porte reste ouverte tant que la queue du coup n'est pas descendue « tail_db » sous le pic
+      de CE coup : les résonances du fût sont conservées, puis la porte se referme en douceur
+      (hold puis release exponentiel) ;
+    - pré-ouverture (attack_ms) : rien n'est coupé de l'attaque (traitement hors temps réel)."""
+    import numpy as np
+    from scipy.signal import lfilter
+    from scipy import ndimage
+    n = len(key)
+    floor = 10.0 ** (-float(p.get("range_db", 60)) / 20.0)
+    k = key.astype("float64")
+    a = np.exp(-1.0 / (max(float(p.get("env_ms", 5)), 0.1) * 1e-3 * sr))
+    env = lfilter([1 - a], [1, -a], k * k)                  # lissage aller...
+    env = lfilter([1 - a], [1, -a], env[::-1])[::-1]       # ...et retour : enveloppe sans retard
+    db = 10.0 * np.log10(np.maximum(env, 1e-20))
+    top = float(db.max())
+    if top < -100:
+        return np.full(n, floor), 0.0
+    onset = float(p.get("onset_db", 40))
+    tail = float(p.get("tail_db", 45))
+    t_hi = top - onset
+    lab, nseg = ndimage.label(db > t_hi - tail)             # zones d'activité (seuil bas)
+    if nseg == 0:
+        return np.full(n, floor), 0.0
+    ids = np.arange(1, nseg + 1)
+    peaks = np.concatenate([[-1e9], np.asarray(ndimage.maximum(db, lab, index=ids), dtype="float64")])
+    ppos = np.concatenate([[-1], np.asarray(ndimage.maximum_position(db, lab, index=ids))[:, 0]])
+    idx = np.arange(n)
+    seg_peak = peaks[lab]
+    is_open = (lab > 0) & (seg_peak > t_hi) & ((idx <= ppos[lab]) | (db > seg_peak - tail))
+    last = np.maximum.accumulate(np.where(is_open, idx, -1))
+    since = np.where(last >= 0, idx - last, np.inf)        # temps depuis la dernière ouverture
+    nxt = np.where(is_open, idx, 4 * n)
+    nxt = np.minimum.accumulate(nxt[::-1])[::-1]
+    until = (nxt - idx).astype("float64")                  # temps avant la prochaine ouverture
+    hold = float(p.get("hold_ms", 40)) * 1e-3 * sr
+    rel = max(float(p.get("release_ms", 150)) * 1e-3 * sr, 1.0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        g_rel = np.where(since <= hold, 1.0, np.exp(-(since - hold) / rel))
+    att = max(float(p.get("attack_ms", 2)) * 1e-3 * sr, 1.0)
+    g_att = np.clip(1.0 - until / att, 0.0, 1.0)
+    g = np.nan_to_num(np.maximum(g_rel, g_att))
+    return floor + (1.0 - floor) * g, float(np.mean(g > 0.5))
+
+
 def write_audio(path, y, sr, subtype):
     """Écrit le fichier ; en format entier, écrête au lieu de laisser le signal « boucler ». Renvoie 1 si écrêté."""
     import numpy as np
@@ -438,6 +495,19 @@ def process_task(sep, t, i, tmp, st):
     lag, verified = find_lag(x.mean(axis=1), total.mean(axis=1), sr)
     if lag:
         ys = [shift(y, lag) for y in ys]
+    render = t.get("render") or "ia"
+    open_pct = -1
+    if render in ("hybride", "porte") and len(ys) == 1:
+        g, opened = gate_gain(ys[0].mean(axis=1), sr, t.get("gate") or {})
+        open_pct = int(round(100 * opened))
+        if render == "porte":
+            # 100 % porte : le son d'origine, ouvert et fermé par l'élément isolé
+            ys[0] = (x * g[:, None]).astype("float32")
+        else:
+            # hybride : graves/médiums de l'IA + aigus d'origine ouverts seulement sur les coups
+            fc = float(t.get("xover") or 1500)
+            ys[0] = (lowpass_zp(ys[0], sr, fc) + g[:, None] * (x - lowpass_zp(x, sr, fc))).astype("float32")
+        print("Piste %d : rendu %s, porte ouverte %d %% du temps" % (i, render, open_pct))
     subtype = output_subtype(t)
     clipped = 0
     outs = list(zip([o["output"] for o in t["outputs"]], ys))
@@ -454,7 +524,7 @@ def process_task(sep, t, i, tmp, st):
     print("Piste %d : %d Hz, %s, %d fichier(s), decalage corrige %+d echantillon(s), alignement %s%s"
           % (i, sr, subtype, len(outs), lag, "verifie" if verified else "non verifiable (piste quasi vide)",
              ", ECRETAGE au-dessus de 0 dBFS" if clipped else ""))
-    return "%d|%d|%d" % (lag, 1 if verified else 0, clipped)
+    return "%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct)
 
 
 def run_batch(job_path):
@@ -830,29 +900,37 @@ local function stored_element(track)
   return nil
 end
 
-local function ask(list)
-  local q0 = R.GetExtState("DeBleed", "quality")
-  if not QUALITIES[q0] then q0 = "normal" end
-  local caps, vals, seen = { "Qualité (rapide / normal / max)" }, { q0 }, {}
-  for _, j in ipairs(list) do
-    local label = j.tname:gsub(",", " ")
-    seen[label] = (seen[label] or 0) + 1
-    if seen[label] > 1 then label = label .. " #" .. seen[label] end
-    if #label > 32 then label = label:sub(1, 32) end
-    caps[#caps + 1] = label
-    local default = stored_element(j.track)
-    if not default then
-      local g = guess_element(j.tname) or guess_element(j.takename)
-      default = g and ELEMENTS[g].disp or "-"
-    end
-    vals[#vals + 1] = default:gsub(",", " ")
-  end
-  local ok, csv = R.GetUserInputs("DeBleed mono : élément de chaque micro (- = ignorer)",
-    #caps, table.concat(caps, ",") .. ",extrawidth=120", table.concat(vals, ","))
-  if not ok then return nil end
-  local out = {}
-  for v in (csv .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
-  return out
+local RENDER_KEY = "P_EXT:DeBleed_render" -- rendu mémorisé dans chaque piste du projet
+
+-- Rendus du mode micro
+--   ia      : l'élément isolé par l'IA seul
+--   hybride : graves/médiums de l'IA + aigus d'origine, ouverts seulement sur les coups
+--   porte   : le son d'origine sur tout le spectre, ouvert et fermé par l'élément isolé
+local RENDERS = { { key = "ia", txt = "DeBleed" }, { key = "hybride", txt = "Hybride" }, { key = "porte", txt = "Porte" } }
+local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte" }
+local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
+                         hihat = "ia", ride = "ia", crash = "ia", cymbals = "ia" }
+
+-- Porte guidée par l'IA, par élément (modifiable ici) :
+--   onset_db   : un coup ouvre la porte s'il monte à moins de X dB du coup le plus fort (ghost notes comprises)
+--   tail_db    : la porte reste ouverte tant que la queue n'est pas descendue X dB sous le pic du coup
+--   hold_ms    : maintien après la fin de la queue ; release_ms : fermeture progressive (exponentielle)
+--   attack_ms  : pré-ouverture avant le coup ; range_db : atténuation porte fermée
+--   xover      : fréquence de partage du rendu hybride (Hz) : en dessous l'IA, au-dessus l'original porté
+local GATE_PARAMS = {
+  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500 },
+  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000 },
+  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500 },
+  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000 },
+  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
+  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
+  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
+}
+
+local function stored_render(track)
+  local ok, v = R.GetSetMediaTrackInfo_String(track, RENDER_KEY, "", false)
+  if ok and RENDER_TXT[v] then return v end
+  return nil
 end
 
 ---------------------------------------------------------------------------
@@ -980,6 +1058,15 @@ end
 ---------------------------------------------------------------------------
 -- Moteur : un seul processus pour tous les micros
 ---------------------------------------------------------------------------
+local function gate_json(g)
+  if not g then return "null" end
+  local parts = {}
+  for _, k in ipairs({ "onset_db", "tail_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms" }) do
+    parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
+  end
+  return "{" .. table.concat(parts, ", ") .. "}"
+end
+
 local function job_json(tasks, overlap)
   local parts = {}
   for _, j in ipairs(tasks) do
@@ -996,6 +1083,9 @@ local function job_json(tasks, overlap)
       '"mono": ' .. ((j.nch == 1) and "true" or "false"),
       '"subtype": ' .. (j.subtype and jstr(j.subtype) or "null"),
       '"source": ' .. jstr(j.source or ""),
+      '"render": ' .. jstr(j.render or "ia"),
+      '"xover": ' .. string.format("%g", (j.gate and j.gate.xover) or 1500),
+      '"gate": ' .. gate_json(j.gate),
     }, ", ") .. "}"
   end
   return "{" .. table.concat({
@@ -1105,8 +1195,9 @@ local function import_mic(j)
   R.SetMediaItemTakeInfo_Value(take, "D_PLAYRATE", 1)
   R.SetMediaItemTakeInfo_Value(take, "I_CHANMODE", 0)
   copy_take_settings(j, take)
+  local rtag = (j.render and j.render ~= "ia") and (" " .. RENDER_TXT[j.render]) or ""
   R.GetSetMediaItemTakeInfo_String(take, "P_NAME",
-    j.base_name .. " - " .. j.elem.disp .. ((j.nch == 1) and " (mono)" or ""), true)
+    j.base_name .. " - " .. j.elem.disp .. rtag .. ((j.nch == 1) and " (mono)" or ""), true)
   R.SetActiveTake(take)
   R.Undo_EndBlock2(0, "DeBleed : " .. j.tname .. " -> " .. j.elem.disp, -1)
   R.UpdateArrange()
@@ -1249,6 +1340,17 @@ local function finish()
     lines[#lines + 1] = done_count .. " micro(s) traité(s) : nouvelle prise ajoutée sur chaque item."
   end
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
+  local gated = {}
+  for _, j in ipairs(tasks) do
+    if j.open_pct and j.open_pct >= 0 then
+      gated[#gated + 1] = ("- %s : %s, porte ouverte %d %% du temps"):format(j.tname, RENDER_TXT[j.render], j.open_pct)
+    end
+  end
+  if #gated > 0 then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "Porte guidée par l'IA :"
+    for _, gtxt in ipairs(gated) do lines[#lines + 1] = gtxt end
+  end
   if #clipped > 0 then
     lines[#lines + 1] = ""
     lines[#lines + 1] = "Attention, pics au-dessus de 0 dBFS écrêtés (format entier du projet) :"
@@ -1276,7 +1378,8 @@ local function handle_results(st)
       local d, f = st["done_" .. i], st["fail_" .. i]
       if d then
         j.closed = true
-        local lag, _, clip = d:match("^(%-?%d+)|(%d)|(%d)$")
+        local lag, _, clip, openp = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)$")
+        j.open_pct = tonumber(openp)
         local ok, err = pcall(mode == "overheads" and import_oh or import_mic, j)
         if ok then
           done_count = done_count + 1
@@ -1492,27 +1595,152 @@ local function prepare_job(it, psub, out_dir, reserved)
     end
     it.residual = path(OH_REST)
   else
-    it.label   = it.elem.disp
-    it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp) } }
+    it.render  = it.render or "ia"
+    it.gate    = GATE_PARAMS[it.elem_key]
+    it.label   = it.elem.disp .. " (" .. RENDER_TXT[it.render] .. ")"
+    local rtag = (it.render ~= "ia") and (" " .. RENDER_TXT[it.render]) or ""
+    it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp .. rtag) } }
   end
   jobs[#jobs + 1] = it
 end
 
-local function ask_quality(title, extra_caps, extra_vals)
+---------------------------------------------------------------------------
+-- Fenêtre de réglages à boutons
+--   with_rows = true  : qualité + pour chaque micro l'élément (menu) et le rendu (3 boutons)
+--   with_rows = false : qualité seule (action overheads)
+---------------------------------------------------------------------------
+local ELEM_MENU  = { "-", "kick", "snare", "toms", "hihat", "ride", "crash", "cymbals" }
+local QUAL_ORDER = { { "rapide", "Rapide" }, { "normal", "Normal" }, { "max", "Max" } }
+local QUAL_HINT  = { rapide = "2 fois plus rapide", normal = "réglage prévu par le modèle", max = "2 fois plus lent" }
+
+local function elem_label(key)
+  if key == "-" then return "- ignorer -" end
+  return ELEMENTS[key].disp
+end
+
+local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
-  if not QUALITIES[q0] then q0 = "normal" end
-  local caps = { "Qualité (rapide / normal / max)" }
-  local vals = { q0 }
-  for k = 1, #(extra_caps or {}) do caps[#caps + 1] = extra_caps[k]; vals[#vals + 1] = extra_vals[k] end
-  local ok, csv = R.GetUserInputs(title, #caps, table.concat(caps, ",") .. ",extrawidth=120", table.concat(vals, ","))
-  if not ok then return nil end
-  local out = {}
-  for v in (csv .. ","):gmatch("([^,]*),") do out[#out + 1] = v end
-  local qname = (out[1] or ""):lower():match("^%s*(.-)%s*$")
-  if not QUALITIES[qname] then qname = "normal" end
-  R.SetExtState("DeBleed", "quality", qname, true)
-  overlap = QUALITIES[qname]
-  return out
+  local st = { quality = QUALITIES[q0] and q0 or "normal" }
+  local W, ROW_H, TOP = 680, 32, 108
+  local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 200
+  local mx, my = R.GetMousePosition()
+  gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
+           W, H, 0, math.max(0, mx - W // 2), math.max(0, my - 80))
+  local prev_down, closed = true, false
+
+  local function close(ok)
+    if closed then return end
+    closed = true
+    gfx.quit()
+    R.SetExtState("DeBleed", "quality", st.quality, true)
+    overlap = QUALITIES[st.quality]
+    on_done(ok)
+  end
+
+  local function frame()
+    if closed then return end
+    local ch = gfx.getchar()
+    if ch == -1 or ch == 27 then close(false) return end
+    if ch == 13 then close(true) return end
+    local down = (gfx.mouse_cap & 1) == 1
+    local click = down and not prev_down
+    prev_down = down
+    local mx2, my2 = gfx.mouse_x, gfx.mouse_y
+
+    local function inside(x, y, w, h) return mx2 >= x and mx2 < x + w and my2 >= y and my2 < y + h end
+    local function text(x, y, str, r, g, b)
+      gfx.set(r or 0.85, g or 0.85, b or 0.85); gfx.x, gfx.y = x, y; gfx.drawstr(str)
+    end
+    local function button(x, y, w, h, label, active, disabled)
+      local hover = (not disabled) and inside(x, y, w, h)
+      if disabled then gfx.set(0.17, 0.17, 0.17)
+      elseif active then gfx.set(0.95, 0.55, 0.1)
+      elseif hover then gfx.set(0.34, 0.34, 0.34)
+      else gfx.set(0.23, 0.23, 0.23) end
+      gfx.rect(x, y, w, h, 1)
+      if disabled then gfx.set(0.4, 0.4, 0.4) elseif active then gfx.set(0.08, 0.08, 0.08) else gfx.set(0.92, 0.92, 0.92) end
+      local tw, th = gfx.measurestr(label)
+      gfx.x, gfx.y = x + math.floor((w - tw) / 2), y + math.floor((h - th) / 2)
+      gfx.drawstr(label)
+      return click and hover
+    end
+    local function fit(str, w)
+      if gfx.measurestr(str) <= w then return str end
+      while #str > 1 and gfx.measurestr(str .. "...") > w do str = str:sub(1, -2) end
+      return str .. "..."
+    end
+
+    gfx.set(0.13, 0.13, 0.13); gfx.rect(0, 0, gfx.w, gfx.h, 1)
+    gfx.setfont(1, "Arial", 15)
+
+    -- Qualité
+    text(16, 22, "Qualité")
+    for k, qq in ipairs(QUAL_ORDER) do
+      if button(100 + (k - 1) * 94, 16, 88, 28, qq[2], st.quality == qq[1]) then st.quality = qq[1] end
+    end
+    text(390, 22, QUAL_HINT[st.quality], 0.55, 0.55, 0.55)
+
+    if with_rows then
+      text(16, 58, "DeBleed : l'élément isolé par l'IA     Hybride : graves IA + aigus d'origine sur les coups", 0.6, 0.6, 0.6)
+      text(16, 78, "Porte : le son d'origine, ouvert et fermé par l'IA (queues et résonances conservées)", 0.6, 0.6, 0.6)
+      local y = TOP
+      text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu", 0.7, 0.7, 0.7)
+      y = y + 26
+      for _, it in ipairs(list) do
+        text(16, y + 7, fit(it.tname ~= "" and it.tname or it.takename, 220))
+        if button(246, y + 2, 136, 26, elem_label(it.sel_elem), false) then
+          local items = {}
+          for k, key in ipairs(ELEM_MENU) do items[k] = ((key == it.sel_elem) and "!" or "") .. elem_label(key) end
+          gfx.x, gfx.y = 246, y + 28
+          local choice = gfx.showmenu(table.concat(items, "|"))
+          if choice and choice > 0 then
+            local key = ELEM_MENU[choice]
+            if key ~= it.sel_elem and key ~= "-" and not it.render_set then
+              it.sel_render = DEFAULT_RENDER[key] or "ia"
+            end
+            it.sel_elem = key
+          end
+          prev_down = true
+        end
+        local off = (it.sel_elem == "-")
+        for k, r in ipairs(RENDERS) do
+          if button(396 + (k - 1) * 90, y + 2, 86, 26, r.txt, (not off) and it.sel_render == r.key, off) then
+            it.sel_render, it.render_set = r.key, true
+          end
+        end
+        y = y + ROW_H
+      end
+    else
+      local names = {}
+      for _, it in ipairs(list) do names[#names + 1] = it.tname end
+      text(16, 62, #list .. " item(s) à séparer en Kick, Snare, Toms, Cymbales et Reste :")
+      text(16, 84, fit(table.concat(names, ", "), W - 32), 0.6, 0.6, 0.6)
+    end
+
+    text(16, H - 40, "Entrée = lancer, Échap = annuler", 0.5, 0.5, 0.5)
+    if button(W - 250, H - 48, 110, 32, "Annuler", false) then close(false) return end
+    if button(W - 128, H - 48, 112, 32, "Lancer", true) then close(true) return end
+    gfx.update()
+    R.defer(frame)
+  end
+  R.defer(frame)
+end
+
+local function start_processing()
+  if #jobs == 0 then return end
+  cur = 1
+  R.atexit(function()
+    if phase == "wait" then
+      local st = read_status()
+      kill((st and st.pid) or engine_pid)
+    end
+    if phase ~= "end" then
+      export_abort(jobs[cur])
+      remove_inputs()
+    end
+  end)
+  gfx.init((mode == "overheads") and "grindvince_DeBleed - overheads" or "grindvince_DeBleed - micros", 600, 104)
+  R.defer(loop)
 end
 
 ---------------------------------------------------------------------------
@@ -1560,44 +1788,39 @@ function M.run(m)
   R.RecursiveCreateDirectory(out_dir, 0)
 
   if mode == "overheads" then
-    local names = {}
-    for _, it in ipairs(list) do names[#names + 1] = it.tname end
-    if not ask_quality("DeBleed overheads : " .. #list .. " item(s) - " .. table.concat(names, ", "):sub(1, 60)) then
-      return
-    end
-    for _, it in ipairs(list) do prepare_job(it, psub, out_dir, reserved) end
-  else
-    local answers = ask(list)
-    if not answers then return end
-    local qname = (answers[1] or ""):lower():match("^%s*(.-)%s*$")
-    if not QUALITIES[qname] then qname = "normal" end
-    R.SetExtState("DeBleed", "quality", qname, true)
-    overlap = QUALITIES[qname]
-    for i, it in ipairs(list) do
-      local key = guess_element(answers[i + 1])
-      -- mémorise le choix dans la piste (proposé par défaut la prochaine fois)
+    settings_dialog(list, false, function(ok)
+      if not ok then return end
+      for _, it in ipairs(list) do prepare_job(it, psub, out_dir, reserved) end
+      start_processing()
+    end)
+    return
+  end
+
+  -- valeurs proposées : celles mémorisées dans la piste, sinon devinées d'après le nom
+  for _, it in ipairs(list) do
+    local stored = stored_element(it.track)
+    local key
+    if stored == "-" then key = nil
+    elseif stored then key = guess_element(stored)
+    else key = guess_element(it.tname) or guess_element(it.takename) end
+    it.sel_elem = key or "-"
+    it.sel_render = stored_render(it.track) or (key and DEFAULT_RENDER[key]) or "ia"
+    it.render_set = stored_render(it.track) ~= nil
+  end
+  settings_dialog(list, true, function(ok)
+    if not ok then return end
+    for _, it in ipairs(list) do
+      local key = (it.sel_elem ~= "-") and it.sel_elem or nil
+      -- mémorise les choix dans la piste (proposés par défaut la prochaine fois)
       R.GetSetMediaTrackInfo_String(it.track, TRACK_KEY, key and ELEMENTS[key].disp or "-", true)
       if key then
-        it.elem = ELEMENTS[key]
+        R.GetSetMediaTrackInfo_String(it.track, RENDER_KEY, it.sel_render, true)
+        it.elem, it.elem_key, it.render = ELEMENTS[key], key, it.sel_render
         prepare_job(it, psub, out_dir, reserved)
       end
     end
-  end
-  if #jobs == 0 then return end
-
-  cur = 1
-  R.atexit(function()
-    if phase == "wait" then
-      local st = read_status()
-      kill((st and st.pid) or engine_pid)
-    end
-    if phase ~= "end" then
-      export_abort(jobs[cur])
-      remove_inputs()
-    end
+    start_processing()
   end)
-  gfx.init((mode == "overheads") and "DeBleed overheads" or "DeBleed micro", 600, 104)
-  R.defer(loop)
 end
 
 return M

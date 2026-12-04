@@ -25,7 +25,13 @@ Les mises à jour arrivent ensuite par **Extensions → ReaPack → Synchronize 
 
 Séparation IA de la batterie avec le modèle **DrumSep**. Le paquet installe deux actions :
 
-**grindvince_DeBleed micro batterie (mono)** : retire la repisse des micros de proximité. Pour chaque item sélectionné, le script garde uniquement l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`). L'élément est mémorisé dans chaque piste du projet.
+**grindvince_DeBleed micro batterie (mono)** : retire la repisse des micros de proximité. Pour chaque item sélectionné, le script garde uniquement l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`). Une fenêtre à boutons permet de choisir, pour chaque piste, l'élément et le **rendu** :
+
+- **DeBleed** : l'élément isolé par l'IA, seul ;
+- **Hybride** : graves et médiums de l'IA + aigus d'origine, ouverts seulement sur les coups (garde le clic du kick et l'attaque des toms) ;
+- **Porte** : le son d'origine sur tout le spectre, ouvert et fermé par l'élément isolé ; la porte suit la queue de chaque coup, les résonances sont conservées.
+
+Les choix sont mémorisés dans chaque piste du projet ; les réglages de la porte par élément sont en tête de `DeBleed/DeBleed_core.lua` (`GATE_PARAMS`).
 
 **grindvince_DeBleed overheads** : sépare un overhead, un room ou tout micro d'ensemble. Pour chaque item sélectionné, des pistes enfants **Kick, Snare, Toms, Cymbales et Reste** sont créées sous la piste, qui devient un dossier (ses effets s'appliquent à la somme). L'item d'origine est rendu muet. Tous les faders à 0 dB redonnent exactement l'original : la piste **Reste** contient l'ambiance et ce que le modèle n'a pas classé. Si l'action est relancée sur le même item, les résultats s'ajoutent en nouvelles prises dans les pistes existantes.
 

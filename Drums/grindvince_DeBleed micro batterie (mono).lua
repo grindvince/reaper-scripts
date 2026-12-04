@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.1
+-- @version 4.2
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.2 : trois rendus par piste dans l'action micros : DeBleed (IA seule), Hybride (graves IA + aigus
+--          d'origine ouverts sur les coups) et Porte (son d'origine ouvert/fermé par l'IA, queues et
+--          résonances conservées) ; nouvelle fenêtre de réglages à boutons (qualité, élément, rendu),
+--          choix mémorisés dans chaque piste ; qualité à boutons aussi pour l'action overheads
 --   v4.1 : scripts renommés avec le préfixe grindvince_ (actions « grindvince_DeBleed ... ») ;
 --          réattribuer raccourcis/boutons et désinstaller l'ancien paquet DeBleed (obsolète) dans ReaPack
 --   v4.0 : nouvelle action « DeBleed overheads » : sépare un overhead ou un room en pistes Kick, Snare, Toms,
@@ -17,7 +21,9 @@
 --
 --   « DeBleed micro batterie (mono) » : pour chaque item sélectionné sur une piste de micro
 --   (kick, snare, toms, HH...), garde UNIQUEMENT l'élément capté par ce micro et l'ajoute comme
---   NOUVELLE PRISE du même item (touche T pour revenir à l'original).
+--   NOUVELLE PRISE du même item (touche T pour revenir à l'original). Rendu au choix pour chaque
+--   piste : DeBleed (l'élément isolé par l'IA), Hybride (graves de l'IA + aigus d'origine ouverts
+--   seulement sur les coups) ou Porte (le son d'origine, ouvert et fermé par l'IA, queues conservées).
 --
 --   « DeBleed overheads » : pour chaque item sélectionné (overheads, room...), crée sous la piste
 --   des pistes enfants Kick, Snare, Toms, Cymbales et Reste. La piste devient un dossier (ses effets
