@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="ba3d04de0faf8bd823110ed4ee0c0640a6c5abf0">
+<index version="1" name="grindvince" commit="9bb3712cdae6ab19afa1694b5a9957363b7f2245">
   <category name="AI">
     <reapack name="grindvince_ACE-Step.lua" type="script" desc="grindvince_AI : ACE-Step (génération), Audio vers MIDI, Assistant mastering">
       <metadata>
@@ -77,6 +77,29 @@ v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/ba3d04de0faf8bd823110ed4ee0c0640a6c5abf0/Drums/grindvince_DeBleed%20micro%20batterie%20(mono).lua</source>
         <source file="grindvince_DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/ba3d04de0faf8bd823110ed4ee0c0640a6c5abf0/Drums/grindvince_DeBleed%20overheads.lua</source>
         <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/ba3d04de0faf8bd823110ed4ee0c0640a6c5abf0/Drums/DeBleed/DeBleed_core.lua</source>
+      </version>
+      <version name="4.4" author="Vincent (grindvince)" time="2026-12-04T14:08:31Z">
+        <changelog><![CDATA[v4.4 : rendu Spike plus fiable sur les roulements et les doubles : passe-haut (sans décalage) appliqué
+avant la détection (200 Hz pour kick, caisse claire et toms ; 1 kHz pour les cymbales), enveloppe
+de détection plus courte pour les fûts, départ du coup recalé plus finement ; un coup placé pile
+au début de l'item est maintenant détecté
+v4.3 : 4e rendu « Spike » : piste « <piste> - Spike » créée sous la piste, une impulsion par coup détecté
+sur l'élément isolé (départ précis à l'échantillon, dynamique conservée, coup le plus fort à -1 dBFS),
+sans envoi vers le master et envoyée sur les entrées 3/4 de la piste : pour piloter une porte en
+sidechain (Drum Gate 2...) ou un déclencheur (Trigger 2...)
+v4.2 : trois rendus par piste dans l'action micros : DeBleed (IA seule), Hybride (graves IA + aigus
+d'origine ouverts sur les coups) et Porte (son d'origine ouvert/fermé par l'IA, queues et
+résonances conservées) ; nouvelle fenêtre de réglages à boutons (qualité, élément, rendu),
+choix mémorisés dans chaque piste ; qualité à boutons aussi pour l'action overheads
+v4.1 : scripts renommés avec le préfixe grindvince_ (actions « grindvince_DeBleed ... ») ;
+réattribuer raccourcis/boutons et désinstaller l'ancien paquet DeBleed (obsolète) dans ReaPack
+v4.0 : nouvelle action « DeBleed overheads » : sépare un overhead ou un room en pistes Kick, Snare, Toms,
+Cymbales et Reste (dossier sous la piste ; éléments + Reste = original exact) ; cœur commun aux deux actions
+v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
+v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/9bb3712cdae6ab19afa1694b5a9957363b7f2245/Drums/grindvince_DeBleed%20micro%20batterie%20(mono).lua</source>
+        <source file="grindvince_DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/9bb3712cdae6ab19afa1694b5a9957363b7f2245/Drums/grindvince_DeBleed%20overheads.lua</source>
+        <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/9bb3712cdae6ab19afa1694b5a9957363b7f2245/Drums/DeBleed/DeBleed_core.lua</source>
       </version>
     </reapack>
     <reapack name="grindvince_Drum Rebuilder.lua" type="script" desc="grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
