@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.2
+-- @version 4.3
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.3 : 4e rendu « Spike » : piste « <piste> - Spike » créée sous la piste, une impulsion par coup détecté
+--          sur l'élément isolé (départ précis à l'échantillon, dynamique conservée, coup le plus fort à -1 dBFS),
+--          sans envoi vers le master et envoyée sur les entrées 3/4 de la piste : pour piloter une porte en
+--          sidechain (Drum Gate 2...) ou un déclencheur (Trigger 2...)
 --   v4.2 : trois rendus par piste dans l'action micros : DeBleed (IA seule), Hybride (graves IA + aigus
 --          d'origine ouverts sur les coups) et Porte (son d'origine ouvert/fermé par l'IA, queues et
 --          résonances conservées) ; nouvelle fenêtre de réglages à boutons (qualité, élément, rendu),
@@ -23,7 +27,8 @@
 --   (kick, snare, toms, HH...), garde UNIQUEMENT l'élément capté par ce micro et l'ajoute comme
 --   NOUVELLE PRISE du même item (touche T pour revenir à l'original). Rendu au choix pour chaque
 --   piste : DeBleed (l'élément isolé par l'IA), Hybride (graves de l'IA + aigus d'origine ouverts
---   seulement sur les coups) ou Porte (le son d'origine, ouvert et fermé par l'IA, queues conservées).
+--   seulement sur les coups), Porte (le son d'origine, ouvert et fermé par l'IA, queues conservées)
+--   ou Spike (piste de déclenchement envoyée en sidechain sur les entrées 3/4).
 --
 --   « DeBleed overheads » : pour chaque item sélectionné (overheads, room...), crée sous la piste
 --   des pistes enfants Kick, Snare, Toms, Cymbales et Reste. La piste devient un dossier (ses effets

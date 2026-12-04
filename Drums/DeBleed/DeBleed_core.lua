@@ -434,6 +434,70 @@ def gate_gain(key, sr, p):
     return floor + (1.0 - floor) * g, float(np.mean(g > 0.5))
 
 
+def detect_hits(key, sr, p):
+    """Coups de l'élément isolé : liste de (échantillon de départ, niveau crête).
+    - détection sur une enveloppe « crête glissante » de 12 ms (pas d'ondulation, même sur un kick à 50 Hz) :
+      un nouveau coup = montée d'au moins « spike_rise_db » en 4 ms, à moins de « onset_db » du coup le plus fort,
+      au moins « spike_gap_ms » après le précédent (doubles grosses caisses, flas, roulements) ;
+    - départ précis à l'échantillon : premier point où le signal dépasse le niveau de la queue précédente
+      de 15 % de la hauteur du nouveau coup."""
+    import numpy as np
+    from scipy import ndimage
+    k = key.astype("float64")
+    n = len(k)
+    ak = np.abs(k)
+    S = max(3, int(0.012 * sr))
+    env = ndimage.maximum_filter1d(ak, size=S, origin=(S - 1) // 2)   # crête sur les 12 ms passées
+    db = 20.0 * np.log10(np.maximum(env, 1e-10))
+    top = float(db.max())
+    if top < -100:
+        return []
+    w = max(1, int(0.004 * sr))
+    rise = np.zeros(n)
+    rise[w:] = db[w:] - db[:-w]
+    cand = np.flatnonzero((rise > float(p.get("spike_rise_db", 6))) & (db > top - float(p.get("onset_db", 40))))
+    if len(cand) == 0:
+        return []
+    gap = int(float(p.get("spike_gap_ms", 30)) * 1e-3 * sr)
+    starts = cand[np.concatenate([[True], np.diff(cand) > w])]      # début de chaque montée
+    hits, last = [], -10 * gap
+    look = int(0.02 * sr)
+    for st in starts:
+        a0 = max(0, st - w)
+        tail = float(env[max(0, a0 - 1)])                          # niveau juste avant la montée
+        seg = ak[a0:min(n, st + look)]
+        if len(seg) == 0:
+            continue
+        pk_i = int(np.argmax(seg))
+        pk = float(seg[pk_i])
+        if pk <= tail:
+            continue
+        above = np.flatnonzero(seg[:pk_i + 1] >= tail + 0.15 * (pk - tail))
+        onset = a0 + (int(above[0]) if len(above) else pk_i)
+        if onset - last < gap:                                     # même coup détecté deux fois
+            continue
+        hits.append((onset, pk))
+        last = onset
+    return hits
+
+
+def spike_track(hits, n, sr):
+    """Impulsions brèves (0,5 ms) au départ de chaque coup ; amplitude proportionnelle à la crête du coup,
+    le coup le plus fort à -1 dBFS : la dynamique est conservée pour une porte ou un déclencheur (Trigger 2)."""
+    import numpy as np
+    y = np.zeros(n, dtype="float32")
+    if not hits:
+        return y
+    ref = max(pk for _, pk in hits)
+    L = max(2, int(0.0005 * sr))
+    pulse = np.sin(np.pi * np.arange(L) / L).astype("float32")
+    for onset, pk in hits:
+        m = min(L, n - onset)
+        if m > 0:
+            y[onset:onset + m] += pulse[:m] * (0.891 * pk / ref)
+    return y
+
+
 def write_audio(path, y, sr, subtype):
     """Écrit le fichier ; en format entier, écrête au lieu de laisser le signal « boucler ». Renvoie 1 si écrêté."""
     import numpy as np
@@ -496,8 +560,13 @@ def process_task(sep, t, i, tmp, st):
     if lag:
         ys = [shift(y, lag) for y in ys]
     render = t.get("render") or "ia"
-    open_pct = -1
-    if render in ("hybride", "porte") and len(ys) == 1:
+    open_pct, nhits = -1, -1
+    if render == "spike" and len(ys) == 1:
+        hits = detect_hits(ys[0].mean(axis=1), sr, t.get("gate") or {})
+        nhits = len(hits)
+        ys[0] = spike_track(hits, n, sr)[:, None]
+        print("Piste %d : piste spike, %d coups detectes" % (i, nhits))
+    elif render in ("hybride", "porte") and len(ys) == 1:
         g, opened = gate_gain(ys[0].mean(axis=1), sr, t.get("gate") or {})
         open_pct = int(round(100 * opened))
         if render == "porte":
@@ -524,7 +593,7 @@ def process_task(sep, t, i, tmp, st):
     print("Piste %d : %d Hz, %s, %d fichier(s), decalage corrige %+d echantillon(s), alignement %s%s"
           % (i, sr, subtype, len(outs), lag, "verifie" if verified else "non verifiable (piste quasi vide)",
              ", ECRETAGE au-dessus de 0 dBFS" if clipped else ""))
-    return "%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct)
+    return "%d|%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct, nhits)
 
 
 def run_batch(job_path):
@@ -906,8 +975,11 @@ local RENDER_KEY = "P_EXT:DeBleed_render" -- rendu mémorisé dans chaque piste 
 --   ia      : l'élément isolé par l'IA seul
 --   hybride : graves/médiums de l'IA + aigus d'origine, ouverts seulement sur les coups
 --   porte   : le son d'origine sur tout le spectre, ouvert et fermé par l'élément isolé
-local RENDERS = { { key = "ia", txt = "DeBleed" }, { key = "hybride", txt = "Hybride" }, { key = "porte", txt = "Porte" } }
-local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte" }
+--   spike   : une piste « Spike » sous la piste : une impulsion par coup (dynamique conservée),
+--             envoyée sur les entrées 3/4 de la piste pour piloter une porte ou un déclencheur en sidechain
+local RENDERS = { { key = "ia", txt = "DeBleed" }, { key = "hybride", txt = "Hybride" },
+                  { key = "porte", txt = "Porte" }, { key = "spike", txt = "Spike" } }
+local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte", spike = "Spike" }
 local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
                          hihat = "ia", ride = "ia", crash = "ia", cymbals = "ia" }
 
@@ -917,14 +989,15 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   hold_ms    : maintien après la fin de la queue ; release_ms : fermeture progressive (exponentielle)
 --   attack_ms  : pré-ouverture avant le coup ; range_db : atténuation porte fermée
 --   xover      : fréquence de partage du rendu hybride (Hz) : en dessous l'IA, au-dessus l'original porté
+--   spike_rise_db / spike_gap_ms : rendu Spike, montée minimale (dB en 4 ms) et écart minimal entre deux coups
 local GATE_PARAMS = {
-  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500 },
-  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000 },
-  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500 },
-  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000 },
-  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
-  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
-  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000 },
+  kick    = { onset_db = 35, tail_db = 45, hold_ms = 40, release_ms = 150, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25 },
+  snare   = { onset_db = 45, tail_db = 40, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12 },
+  toms    = { onset_db = 35, tail_db = 50, hold_ms = 60, release_ms = 250, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30 },
+  hihat   = { onset_db = 40, tail_db = 35, hold_ms = 30, release_ms = 100, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20 },
+  ride    = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
+  crash   = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
+  cymbals = { onset_db = 40, tail_db = 45, hold_ms = 50, release_ms = 300, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 5, spike_gap_ms = 40 },
 }
 
 local function stored_render(track)
@@ -1061,7 +1134,8 @@ end
 local function gate_json(g)
   if not g then return "null" end
   local parts = {}
-  for _, k in ipairs({ "onset_db", "tail_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms" }) do
+  for _, k in ipairs({ "onset_db", "tail_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
+                        "spike_rise_db", "spike_gap_ms" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
   return "{" .. table.concat(parts, ", ") .. "}"
@@ -1203,6 +1277,81 @@ local function import_mic(j)
   R.UpdateArrange()
 end
 
+-- Item déjà présent au même endroit (traitement précédent du même item) : on y ajoute une prise
+local function same_item(track, pos, len)
+  for i = 0, R.CountTrackMediaItems(track) - 1 do
+    local it = R.GetTrackMediaItem(track, i)
+    if math.abs(R.GetMediaItemInfo_Value(it, "D_POSITION") - pos) < 1e-6
+       and math.abs(R.GetMediaItemInfo_Value(it, "D_LENGTH") - len) < 1e-6 then
+      return it
+    end
+  end
+  return nil
+end
+
+-- Rendu Spike : piste « <nom> - Spike » sous la piste, sans envoi vers le master, envoyée sur 3/4
+local function track_by_name(name)
+  for i = 0, R.CountTracks(0) - 1 do
+    local tr = R.GetTrack(0, i)
+    local _, n = R.GetTrackName(tr)
+    if n == name then return tr end
+  end
+  return nil
+end
+
+local function insert_track_after(src, name)
+  local idx = math.floor(R.GetMediaTrackInfo_Value(src, "IP_TRACKNUMBER") + 0.5) -- base 0 de la piste suivante
+  local depth = math.floor(R.GetMediaTrackInfo_Value(src, "I_FOLDERDEPTH") + 0.5)
+  R.InsertTrackAtIndex(idx, true)
+  local tr = R.GetTrack(0, idx)
+  R.GetSetMediaTrackInfo_String(tr, "P_NAME", name, true)
+  if depth < 0 then                       -- la piste fermait un dossier : la nouvelle prend le relais
+    R.SetMediaTrackInfo_Value(src, "I_FOLDERDEPTH", 0)
+    R.SetMediaTrackInfo_Value(tr, "I_FOLDERDEPTH", depth)
+  else
+    R.SetMediaTrackInfo_Value(tr, "I_FOLDERDEPTH", 0)
+  end
+  return tr
+end
+
+local function import_spike(j)
+  if not R.ValidatePtr2(0, j.item, "MediaItem*") then error("l'item a été supprimé pendant le traitement") end
+  R.Undo_BeginBlock2(0)
+  R.PreventUIRefresh(1)
+  local src = R.GetMediaItem_Track(j.item)
+  local _, pname = R.GetTrackName(src)
+  local name = pname .. " - Spike"
+  local tr = track_by_name(name)
+  if not tr then
+    tr = insert_track_after(src, name)
+    R.SetMediaTrackInfo_Value(tr, "B_MAINSEND", 0)            -- on ne l'entend pas : elle ne sert qu'à piloter
+    if R.GetMediaTrackInfo_Value(src, "I_NCHAN") < 4 then
+      R.SetMediaTrackInfo_Value(src, "I_NCHAN", 4)
+    end
+    local s_idx = R.CreateTrackSend(tr, src)
+    if s_idx >= 0 then
+      R.SetTrackSendInfo_Value(tr, 0, s_idx, "I_SRCCHAN", 0)  -- 1/2 ...
+      R.SetTrackSendInfo_Value(tr, 0, s_idx, "I_DSTCHAN", 2)  -- ... vers 3/4 (entrées sidechain)
+    end
+  end
+  local pos = R.GetMediaItemInfo_Value(j.item, "D_POSITION")
+  local len = R.GetMediaItemInfo_Value(j.item, "D_LENGTH")
+  local it = same_item(tr, pos, len)
+  if not it then
+    it = R.AddMediaItemToTrack(tr)
+    R.SetMediaItemInfo_Value(it, "D_POSITION", pos)
+    R.SetMediaItemInfo_Value(it, "D_LENGTH", len)
+  end
+  local take = R.AddTakeToMediaItem(it)
+  R.SetMediaItemTake_Source(take, R.PCM_Source_CreateFromFile(j.outputs[1].output))
+  R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " Spike", true)
+  R.SetActiveTake(take)
+  R.PreventUIRefresh(-1)
+  R.TrackList_AdjustWindows(false)
+  R.Undo_EndBlock2(0, "DeBleed : piste spike de " .. j.tname, -1)
+  R.UpdateArrange()
+end
+
 -- Mode overheads : la piste devient un dossier, chaque élément va dans une piste enfant
 local OH_PARTS = {
   { name = "Kick",     targets = { "kick" } },
@@ -1250,18 +1399,6 @@ end
 
 local ITEM_KEYS = { "D_VOL", "D_SNAPOFFSET", "D_FADEINLEN", "D_FADEOUTLEN", "C_FADEINSHAPE",
                     "C_FADEOUTSHAPE", "D_FADEINDIR", "D_FADEOUTDIR" }
-
--- Item déjà présent au même endroit (traitement précédent du même item) : on y ajoute une prise
-local function same_item(track, pos, len)
-  for i = 0, R.CountTrackMediaItems(track) - 1 do
-    local it = R.GetTrackMediaItem(track, i)
-    if math.abs(R.GetMediaItemInfo_Value(it, "D_POSITION") - pos) < 1e-6
-       and math.abs(R.GetMediaItemInfo_Value(it, "D_LENGTH") - len) < 1e-6 then
-      return it
-    end
-  end
-  return nil
-end
 
 local function add_stem_item(track, j, path, label)
   local pos = R.GetMediaItemInfo_Value(j.item, "D_POSITION")
@@ -1337,7 +1474,7 @@ local function finish()
     lines[#lines + 1] = done_count .. " piste(s) séparée(s) : pistes Kick, Snare, Toms, Cymbales et Reste" ..
       " créées dans le dossier de chaque piste (item d'origine rendu muet)."
   else
-    lines[#lines + 1] = done_count .. " micro(s) traité(s) : nouvelle prise ajoutée sur chaque item."
+    lines[#lines + 1] = done_count .. " micro(s) traité(s) (nouvelle prise sur l'item, ou piste Spike)."
   end
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
   local gated = {}
@@ -1346,9 +1483,15 @@ local function finish()
       gated[#gated + 1] = ("- %s : %s, porte ouverte %d %% du temps"):format(j.tname, RENDER_TXT[j.render], j.open_pct)
     end
   end
+  for _, j in ipairs(tasks) do
+    if j.nhits and j.nhits >= 0 then
+      gated[#gated + 1] = ("- %s : piste « %s - Spike », %d coups, envoyée sur les entrées 3/4"):format(
+        j.tname, j.tname, j.nhits)
+    end
+  end
   if #gated > 0 then
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "Porte guidée par l'IA :"
+    lines[#lines + 1] = "Porte / spike guidés par l'IA :"
     for _, gtxt in ipairs(gated) do lines[#lines + 1] = gtxt end
   end
   if #clipped > 0 then
@@ -1378,9 +1521,10 @@ local function handle_results(st)
       local d, f = st["done_" .. i], st["fail_" .. i]
       if d then
         j.closed = true
-        local lag, _, clip, openp = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)$")
-        j.open_pct = tonumber(openp)
-        local ok, err = pcall(mode == "overheads" and import_oh or import_mic, j)
+        local lag, _, clip, openp, nh = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)$")
+        j.open_pct, j.nhits = tonumber(openp), tonumber(nh)
+        local importer = (mode == "overheads") and import_oh or ((j.render == "spike") and import_spike or import_mic)
+        local ok, err = pcall(importer, j)
         if ok then
           done_count = done_count + 1
           lag = tonumber(lag) or 0
@@ -1599,7 +1743,12 @@ local function prepare_job(it, psub, out_dir, reserved)
     it.gate    = GATE_PARAMS[it.elem_key]
     it.label   = it.elem.disp .. " (" .. RENDER_TXT[it.render] .. ")"
     local rtag = (it.render ~= "ia") and (" " .. RENDER_TXT[it.render]) or ""
-    it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp .. rtag) } }
+    if it.render == "spike" then
+      it.outputs = { { targets = it.elem.targets,
+                       output = unique_path(join(out_dir, it.base_name .. " - " .. it.elem.disp .. " Spike"), ".wav", reserved) } }
+    else
+      it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp .. rtag) } }
+    end
   end
   jobs[#jobs + 1] = it
 end
@@ -1621,7 +1770,7 @@ end
 local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
   local st = { quality = QUALITIES[q0] and q0 or "normal" }
-  local W, ROW_H, TOP = 680, 32, 108
+  local W, ROW_H, TOP = 744, 32, 108
   local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 200
   local mx, my = R.GetMousePosition()
   gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
@@ -1682,7 +1831,7 @@ local function settings_dialog(list, with_rows, on_done)
 
     if with_rows then
       text(16, 58, "DeBleed : l'élément isolé par l'IA     Hybride : graves IA + aigus d'origine sur les coups", 0.6, 0.6, 0.6)
-      text(16, 78, "Porte : le son d'origine, ouvert et fermé par l'IA (queues et résonances conservées)", 0.6, 0.6, 0.6)
+      text(16, 78, "Porte : le son d'origine ouvert par l'IA (queues conservées)     Spike : piste de déclenchement (sidechain 3/4)", 0.6, 0.6, 0.6)
       local y = TOP
       text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu", 0.7, 0.7, 0.7)
       y = y + 26
@@ -1704,7 +1853,7 @@ local function settings_dialog(list, with_rows, on_done)
         end
         local off = (it.sel_elem == "-")
         for k, r in ipairs(RENDERS) do
-          if button(396 + (k - 1) * 90, y + 2, 86, 26, r.txt, (not off) and it.sel_render == r.key, off) then
+          if button(396 + (k - 1) * 84, y + 2, 80, 26, r.txt, (not off) and it.sel_render == r.key, off) then
             it.sel_render, it.render_set = r.key, true
           end
         end
