@@ -1,8 +1,11 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.5
+-- @version 4.6
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.6 : porte plus serrée (Porte et Hybride) : elle ne garde que le signal utile. Elle se ferme aussi dès
+--          que la queue est couverte par la repisse présente sur le micro à ce moment-là (réglage mask_db),
+--          et plus seulement quand elle passe sous le résidu de l'IA ; hold et release raccourcis
 --   v4.5 : porte corrigée (rendus Porte et Hybride) : elle restait ouverte presque tout le temps. La piste IA
 --          sert de clé de sidechain avec un seuil automatique placé juste au-dessus de la repisse que l'IA a
 --          laissée (mesurée sur chaque piste) : queues et résonances gardées tant qu'elles dépassent la

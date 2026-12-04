@@ -417,7 +417,7 @@ def gate_levels(dk, dx, ons, others, sr):
         if float(dx[o:min(n, o + w20)].max()) - kr >= base + 6.0:
             r.append(kr)
     residual = float(np.percentile(r, 80)) if len(r) >= 4 else None
-    return pkp, pk, ref, residual
+    return pkp, pk, ref, residual, base
 
 
 def gate_gain(key, sr, p, orig, band_hz=0):
@@ -425,9 +425,10 @@ def gate_gain(key, sr, p, orig, band_hz=0):
     - coups : même détecteur que le rendu Spike, sur la clé pleine bande ; un vrai coup est un endroit où l'IA
       garde le niveau d'origine comme sur les coups forts ; il ouvre la porte s'il monte à moins de « onset_db » des coups
       forts et nettement au-dessus de la repisse ;
-    - fermeture : seuil placé automatiquement juste au-dessus du résidu de repisse laissé par l'IA (mesuré
-      pendant les coups des autres éléments), borné entre 12 dB et « tail_db » sous les coups forts : queues et
-      résonances gardées tant qu'elles dépassent la repisse, puis la porte se ferme vraiment (hold, release) ;
+    - fermeture au premier des deux : la clé passe sous un seuil placé automatiquement juste au-dessus du résidu
+      de repisse laissé par l'IA (borné entre 12 dB et « tail_db » sous les coups forts), ou la queue ne domine
+      plus ce que capte le micro (elle passe à plus de « mask_db » sous l'original : couverte par la repisse,
+      on ne l'entend plus) ; puis hold et release courts ;
     - band_hz > 0 (rendu hybride) : la fermeture suit les aigus de la clé (au-dessus de band_hz) : les aigus
       d'origine ne restent ouverts que tant que l'élément a lui-même des aigus (attaque, timbre), pas pendant sa queue grave ;
     - pré-ouverture (attack_ms) : rien n'est coupé de l'attaque (traitement hors temps réel).
@@ -473,7 +474,7 @@ def gate_gain(key, sr, p, orig, band_hz=0):
         return t_close, res_floor
 
     # acceptation des coups : pleine bande (la plus fiable)
-    pkp, pk, ref, residual = gate_levels(dkf, dxf, ons, others, sr)
+    pkp, pk, ref, residual, base = gate_levels(dkf, dxf, ons, others, sr)
     t_close_f, res_floor_f = thresholds(ref, residual)
     t_hit = max(ref - float(p.get("onset_db", 30)), res_floor_f + 5.0)
     ok = pk >= t_hit
@@ -487,19 +488,23 @@ def gate_gain(key, sr, p, orig, band_hz=0):
         sos = butter(2, min(float(band_hz), 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
         dk = env_db(sosfiltfilt(sos, key.astype("float64")), sr, env_ms)
         dx = env_db(sosfiltfilt(sos, orig.astype("float64")), sr, env_ms)
-        pkp, pk, ref_c, residual_c = gate_levels(dk, dx, ons, others, sr)
+        pkp, pk, ref_c, residual_c, _ = gate_levels(dk, dx, ons, others, sr)
         t_close, res_floor = thresholds(ref_c, residual_c)
         depth = ref_c - t_close
     else:
-        dk = dkf
+        dk, dx = dkf, dxf
         pkp, pk = pkp[ok], pk[ok]
         t_close, res_floor = t_close_f, res_floor_f
-    is_open = (dkf > max(t_close_f + 6.0, t_hit)) & (dk > t_close + 6.0)   # coup non détecté mais net
+    # part de l'élément dans ce que capte le micro à chaque instant (0 dB : l'élément seul ; corrigé du gain de
+    # l'IA sur l'élément, mesuré en pleine bande sur les coups forts). Sous -mask_db, la queue est couverte par
+    # la repisse, on ne l'entend plus : on ferme.
+    useful = (dk - dx + base) > -float(p.get("mask_db", 6))
+    is_open = (dkf > max(t_close_f + 6.0, t_hit)) & (dk > t_close + 6.0) & useful   # coup non détecté mais net
     for i in range(len(ons)):
         stop = int(ons[i + 1]) if i + 1 < len(ons) else n
         c = max(min(t_close, float(pk[i]) - 10.0), res_floor)
         start = max(int(pkp[i]), int(ons[i]))
-        below = np.flatnonzero(dk[start:stop] < c) if stop > start else np.array([0])
+        below = np.flatnonzero((dk[start:stop] < c) | ~useful[start:stop]) if stop > start else np.array([0])
         end = start + (int(below[0]) if len(below) else stop - start)
         is_open[ons[i]:max(end, int(ons[i]) + 1)] = True
     idx = np.arange(n)
@@ -1083,11 +1088,14 @@ local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte", spike
 local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
                          hihat = "ia", ride = "ia", crash = "ia", cymbals = "ia" }
 
--- Porte guidée par l'IA, par élément (modifiable ici). Le seuil de fermeture est automatique : juste au-dessus
--- de la repisse que l'IA a laissée (mesurée sur la piste), borné entre 12 dB et « tail_db » sous les coups forts.
+-- Porte guidée par l'IA, par élément (modifiable ici). Elle ne garde que le signal utile : elle se ferme dès que
+-- la queue passe sous la repisse que l'IA a laissée (seuil automatique, borné entre 12 dB et « tail_db » sous les
+-- coups forts) ou dès qu'elle est couverte par la repisse présente sur le micro à ce moment-là (« mask_db »).
 --   onset_db   : un coup ouvre la porte s'il monte à moins de X dB des coups forts (ghost notes comprises)
 --   tail_db    : profondeur maximale de queue gardée sous les coups forts (résonances des fûts)
 --   margin_db  : marge du seuil de fermeture au-dessus de la repisse mesurée (plus haut = porte plus serrée)
+--   mask_db    : la porte se ferme aussi dès que la queue passe à plus de X dB sous ce que capte le micro
+--                (couverte par la repisse, on ne l'entend plus) ; plus bas = queues plus courtes
 --   hold_ms    : maintien après la fin de la queue ; release_ms : fermeture progressive (exponentielle)
 --   attack_ms  : pré-ouverture avant le coup ; range_db : atténuation porte fermée
 --   xover      : fréquence de partage du rendu hybride (Hz) : en dessous l'IA, au-dessus l'original porté
@@ -1096,13 +1104,13 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   spike_hp_hz : rendu Spike, passe-haut appliqué avant la détection (retire le corps grave : roulements nets)
 --   spike_win_ms : rendu Spike, fenêtre de l'enveloppe de détection (courte = suit les roulements serrés)
 local GATE_PARAMS = {
-  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
-  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
-  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, hold_ms = 30, release_ms = 80, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
-  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
-  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, hold_ms = 30, release_ms = 120, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
+  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, mask_db = 8, hold_ms = 10, release_ms = 20, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
+  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 30, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
+  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
+  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
 }
 
 local function stored_render(track)
@@ -1239,7 +1247,7 @@ end
 local function gate_json(g)
   if not g then return "null" end
   local parts = {}
-  for _, k in ipairs({ "onset_db", "tail_db", "margin_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
+  for _, k in ipairs({ "onset_db", "tail_db", "margin_db", "mask_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
                         "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
