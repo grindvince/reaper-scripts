@@ -1,8 +1,10 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.10
+-- @version 4.11
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.11 : caisse claire : confirmation par les aigus remise à 4 dB (à 3 dB, les remontées de la queue
+--           repassaient) ; l'écart minimal de 20 ms entre deux coups est conservé
 --   v4.10 : caisse claire : 20 ms minimum entre deux coups (au lieu de 12) contre les doubles détections
 --           juste après l'attaque (les triples croches passent jusqu'à 375 BPM) ; confirmation par les aigus
 --           ramenée de 4 à 3 dB : les doubles croches rapides (300 BPM) ne perdent plus de coups
