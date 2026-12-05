@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.11
+-- @version 4.12
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.12 : Spike et MIDI, réglé sur une vraie caisse claire : le seuil de confirmation par les aigus s'adapte
+--           à chaque piste (il se place entre les remontées de la queue et les vrais coups) ; juste après
+--           un coup, là où tombaient les doubles (2e grande oscillation du fût), il faut un saut plus net.
+--           Sur la piste d'essai : 16 fausses détections retirées, aucun vrai coup perdu (flams compris)
 --   v4.11 : caisse claire : confirmation par les aigus remise à 4 dB (à 3 dB, les remontées de la queue
 --           repassaient) ; l'écart minimal de 20 ms entre deux coups est conservé
 --   v4.10 : caisse claire : 20 ms minimum entre deux coups (au lieu de 12) contre les doubles détections

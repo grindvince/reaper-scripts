@@ -524,6 +524,29 @@ def gate_gain(key, sr, p, orig, band_hz=0):
     return floor + (1.0 - floor) * g, float(np.mean(g > 0.5)), depth
 
 
+def conf_threshold(jumps, base):
+    """Seuil de confirmation adapté à la piste : les sauts d'aigus des candidats forment deux familles,
+    remontées de queue / bruit (autour de 0 dB) et vrais coups (souvent 15 à 30 dB). S'il y a bien deux
+    familles nettement séparées, le seuil est placé au tiers de l'écart en partant des remontées (les coups
+    faibles juste après un coup fort ont un saut plus petit) ; sinon (tous les candidats sont de vrais coups,
+    ou trop peu de candidats) on garde le seuil fixe « spike_conf_db »."""
+    import numpy as np
+    j = np.sort(np.clip(np.asarray(jumps, dtype="float64"), -20.0, 60.0))
+    n = len(j)
+    if n < 12:
+        return base
+    cs = np.cumsum(j)
+    k = np.arange(1, n)
+    w1 = k / float(n)
+    m1 = cs[:-1] / k
+    m2 = (cs[-1] - cs[:-1]) / (n - k)
+    best = int(np.argmax(w1 * (1.0 - w1) * (m2 - m1) ** 2))
+    lo, hi, wlo = float(m1[best]), float(m2[best]), float(w1[best])
+    if hi - lo < 12.0 or wlo < 0.05 or wlo > 0.95:
+        return base
+    return min(max(base, lo + 0.35 * (hi - lo)), 12.0)
+
+
 def detect_hits(key, sr, p):
     """Coups de l'élément isolé : liste de (échantillon de départ, niveau crête).
     - passe-haut à phase nulle (« spike_hp_hz ») avant toute détection : retire le corps grave qui s'étale
@@ -535,8 +558,8 @@ def detect_hits(key, sr, p):
     - départ précis à l'échantillon : premier point où le signal filtré dépasse le niveau des 6 ms précédentes
       de 30 % de la hauteur du nouveau coup ; la crête (dynamique du spike) est lue sur le signal filtré ;
     - 20 ms de silence ajoutés devant : un coup pile au début de l'item (item coupé juste avant) est détecté ;
-    - fûts : confirmation par le saut d'énergie des aigus à l'attaque (« spike_conf_hz ») : les remontées de la
-      résonance dans la queue ne sont plus prises pour des coups."""
+    - fûts : confirmation par le saut d'énergie des aigus à l'attaque (« spike_conf_hz »), seuil adapté à la
+      piste (conf_threshold) : les remontées de la résonance dans la queue ne sont plus prises pour des coups."""
     import numpy as np
     from scipy import ndimage
     from scipy.signal import butter, sosfiltfilt, lfilter
@@ -564,24 +587,10 @@ def detect_hits(key, sr, p):
         return []
     gap = int(float(p.get("spike_gap_ms", 30)) * 1e-3 * sr)
     starts = cand[np.concatenate([[True], np.diff(cand) > w])]      # début de chaque montée
-    hits, last = [], -10 * gap
     look = int(0.02 * sr)
     pre_n = int(0.006 * sr)
-    # confirmation par les aigus (« spike_conf_hz ») : un vrai coup = attaque (baguette, batte, timbre) qui
-    # apporte d'un coup de l'énergie dans les aigus ; une remontée de la résonance (modes du fût qui battent,
-    # piste IA qui « pompe ») n'en apporte pas. Comparaison : énergie des aigus sur les 2 ms après le départ /
-    # sur les 3 ms avant ; il faut au moins « spike_conf_db » de saut.
-    kh2 = None
-    conf_hz = float(p.get("spike_conf_hz", 0) or 0)
-    if conf_hz > 0:
-        sos_h = butter(2, min(conf_hz, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
-        kh2 = sosfiltfilt(sos_h, k) ** 2
-        h_top = 10.0 * np.log10(max(float(ndimage.maximum_filter1d(kh2, size=max(3, int(0.002 * sr))).max()), 1e-20))
-        if h_top < 20.0 * np.log10(max(float(rms.max()), 1e-10)) - 45.0:
-            kh2 = None                               # piste sans aigus : pas de confirmation possible
-        conf_db = float(p.get("spike_conf_db", 4))
-        h_range = float(p.get("onset_db", 40)) + 10.0
-        c_after, c_pre, c_gap = max(1, int(0.002 * sr)), int(0.003 * sr), int(0.0005 * sr)
+    # 1er passage : chaque montée donne un départ précis et une crête
+    cands = []
     for st in starts:
         a0 = max(0, st - w)
         pre = ak[max(0, a0 - pre_n):a0]
@@ -594,15 +603,46 @@ def detect_hits(key, sr, p):
         if pk <= tail:
             continue
         above = np.flatnonzero(seg[:pk_i + 1] >= tail + 0.3 * (pk - tail))
-        onset = a0 + (int(above[0]) if len(above) else pk_i)
+        cands.append((a0 + (int(above[0]) if len(above) else pk_i), pk))
+    # confirmation par les aigus (« spike_conf_hz ») : un vrai coup = attaque (baguette, batte, timbre) qui
+    # apporte d'un coup de l'énergie dans les aigus ; une remontée de la résonance (modes du fût qui battent,
+    # 2e grande oscillation du fût juste après l'attaque, piste IA qui « pompe ») n'en apporte presque pas.
+    # Saut = énergie des aigus sur les 2 ms après le départ / sur les 3 ms avant.
+    conf_hz = float(p.get("spike_conf_hz", 0) or 0)
+    jumps, thr = None, 0.0
+    if conf_hz > 0 and cands:
+        sos_h = butter(2, min(conf_hz, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
+        kh2 = sosfiltfilt(sos_h, k) ** 2
+        h_top = 10.0 * np.log10(max(float(ndimage.maximum_filter1d(kh2, size=max(3, int(0.002 * sr))).max()), 1e-20))
+        if h_top >= 20.0 * np.log10(max(float(rms.max()), 1e-10)) - 45.0:   # sinon : piste sans aigus
+            c_after, c_pre, c_gap = max(1, int(0.002 * sr)), int(0.003 * sr), int(0.0005 * sr)
+            h_floor = h_top - float(p.get("onset_db", 40)) - 10.0
+            jumps = []
+            for onset, _ in cands:
+                e_after = float(np.mean(kh2[onset:min(n, onset + c_after)])) if onset < n else 0.0
+                b0, b1 = max(0, onset - c_pre), max(0, onset - c_gap)
+                e_before = float(np.mean(kh2[b0:b1])) if b1 > b0 else 0.0
+                jdb = 10.0 * np.log10((e_after + 1e-20) / (e_before + 1e-20))
+                jumps.append(jdb if 10.0 * np.log10(e_after + 1e-20) >= h_floor else -99.0)
+            jumps = np.array(jumps)
+            # seuil mesuré sur les candidats espacés de l'écart minimal (comme le serait la détection seule)
+            prov, lp = [], -10 * gap
+            for i, (onset, _) in enumerate(cands):
+                if onset - lp >= gap:
+                    prov.append(i)
+                    lp = onset
+            jp = jumps[prov]
+            thr = conf_threshold(jp[jp > -90.0], float(p.get("spike_conf_db", 4)))   # sans les trop faibles
+    # 2e passage : écart minimal entre deux coups ; dans les 10 ms qui suivent l'écart minimal, là où tombent
+    # les doubles détections (2e grande oscillation du fût), il faut au moins le seuil fixe + 4 dB
+    hits, last = [], -10 * gap
+    near_thr = max(thr, float(p.get("spike_conf_db", 4)) + 4.0)
+    for i, (onset, pk) in enumerate(cands):
         if onset - last < gap:                                     # même coup détecté deux fois
             continue
-        if kh2 is not None:
-            e_after = float(np.mean(kh2[onset:min(n, onset + c_after)])) if onset < n else 0.0
-            b0, b1 = max(0, onset - c_pre), max(0, onset - c_gap)
-            e_before = float(np.mean(kh2[b0:b1])) if b1 > b0 else 0.0
-            if (10.0 * np.log10((e_after + 1e-20) / (e_before + 1e-20)) < conf_db
-                    or 10.0 * np.log10(e_after + 1e-20) < h_top - h_range):
+        if jumps is not None:
+            need = near_thr if onset - last < gap + int(0.010 * sr) else thr
+            if jumps[i] < need:
                 continue                                           # remontée de la queue, pas un coup
         hits.append((max(0, onset - pad), pk))
         last = onset
