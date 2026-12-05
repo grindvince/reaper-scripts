@@ -1,8 +1,10 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.8
+-- @version 4.9
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.9 : piste MIDI : notes courtes (quadruple croche) comme des impacts, items affichés directement en
+--          losanges (mode batterie) dans l'éditeur MIDI, nom de la note sur la piste (« Grosse caisse »...)
 --   v4.8 : Spike et MIDI : plus de faux coups dans les queues. Un coup doit apporter d'un coup de l'énergie
 --          dans les aigus (attaque de la baguette ou de la batte) ; les remontées de la résonance (modes des
 --          fûts qui battent, piste IA qui pompe) n'en apportent pas et sont ignorées. Porte inchangée

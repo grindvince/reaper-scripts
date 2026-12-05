@@ -1568,6 +1568,24 @@ local function read_hits(path)
   return hits
 end
 
+-- Éditeur MIDI en losanges (mode batterie) pour cet item : REAPER garde le mode d'affichage de chaque item
+-- dans le champ 6 de la ligne CFGEDIT (vue : 0 piano roll, 1 notes nommées... ; +8 triangles, +16 losanges)
+local function set_diamonds(item)
+  local ok, chunk = R.GetItemStateChunk(item, "", false)
+  if not ok or not chunk then return end
+  local changed = false
+  local new = chunk:gsub("(\n%s*CFGEDIT )([^\n]*)", function(head, rest)
+    local f = {}
+    for v in rest:gmatch("%S+") do f[#f + 1] = v end
+    local view = tonumber(f[6])
+    if not view then return nil end
+    f[6] = tostring(math.floor(view) % 8 + 16)
+    changed = true
+    return head .. table.concat(f, " ")
+  end)
+  if changed then R.SetItemStateChunk(item, new, false) end
+end
+
 local function import_midi(j)
   if not R.ValidatePtr2(0, j.item, "MediaItem*") then error("l'item a été supprimé pendant le traitement") end
   local hits = read_hits(j.midi_file)
@@ -1593,17 +1611,22 @@ local function import_midi(j)
   local n = 0
   for k, h in ipairs(hits) do
     if h[1] < len then
-      local t0 = pos + h[1]
-      local t1 = t0 + 0.05                                     -- note de 50 ms ...
-      if hits[k + 1] then t1 = math.min(t1, pos + hits[k + 1][1] - 0.001) end  -- ... finie avant la suivante
-      local p0 = R.MIDI_GetPPQPosFromProjTime(take, t0)
-      local p1 = math.max(R.MIDI_GetPPQPosFromProjTime(take, math.max(t1, t0 + 0.005)), p0 + 1)
+      -- des impacts : notes d'une quadruple croche (1/64), finies avant le coup suivant
+      local p0 = math.floor(R.MIDI_GetPPQPosFromProjTime(take, pos + h[1]) + 0.5)
+      local p1 = R.MIDI_GetPPQPosFromProjQN(take, R.MIDI_GetProjQNFromPPQPos(take, p0) + 0.0625)
+      if hits[k + 1] then p1 = math.min(p1, R.MIDI_GetPPQPosFromProjTime(take, pos + hits[k + 1][1]) - 1) end
+      p1 = math.max(math.floor(p1 + 0.5), p0 + 1)
       R.MIDI_InsertNote(take, false, false, p0, p1, MIDI_CHAN, j.midi_note, h[2], true)
       n = n + 1
     end
   end
   R.MIDI_Sort(take)
   R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " MIDI", true)
+  set_diamonds(it)
+  -- nom de la note sur la piste MIDI (visible dans l'éditeur), sans écraser un nom déjà donné
+  local gm = GM_NAME[j.midi_note]
+  local cur = gm and R.GetTrackMIDINoteNameEx(0, tr, j.midi_note, MIDI_CHAN)
+  if gm and (cur == nil or cur == "") then R.SetTrackMIDINoteNameEx(0, tr, j.midi_note, -1, gm) end
   R.PreventUIRefresh(-1)
   R.TrackList_AdjustWindows(false)
   R.Undo_EndBlock2(0, "DeBleed : piste MIDI de " .. j.tname, -1)
