@@ -524,17 +524,19 @@ def gate_gain(key, sr, p, orig, band_hz=0):
     return floor + (1.0 - floor) * g, float(np.mean(g > 0.5)), depth
 
 
-def conf_threshold(jumps, base):
-    """Seuil de confirmation adapté à la piste : les sauts d'aigus des candidats forment deux familles,
-    remontées de queue / bruit (autour de 0 dB) et vrais coups (souvent 15 à 30 dB). S'il y a bien deux
-    familles nettement séparées, le seuil est placé au tiers de l'écart en partant des remontées (les coups
-    faibles juste après un coup fort ont un saut plus petit) ; sinon (tous les candidats sont de vrais coups,
-    ou trop peu de candidats) on garde le seuil fixe « spike_conf_db »."""
+LAST_INFO = ""   # dernier indice d'attaque retenu par detect_hits (pour le journal)
+
+
+def conf_split(jumps):
+    """Sauts d'attaque des candidats : deux familles (remontées / vrais coups), séparées par la méthode d'Otsu.
+    Renvoie (moyenne basse, moyenne haute) si les deux familles sont nettement séparées (au moins 12 dB entre
+    elles, au moins 3 candidats et 1 % dans la famille haute : quelques coups de tom parmi beaucoup de
+    remontées comptent), sinon None (une seule famille, ou trop peu de candidats)."""
     import numpy as np
     j = np.sort(np.clip(np.asarray(jumps, dtype="float64"), -20.0, 60.0))
     n = len(j)
     if n < 12:
-        return base
+        return None
     cs = np.cumsum(j)
     k = np.arange(1, n)
     w1 = k / float(n)
@@ -542,12 +544,12 @@ def conf_threshold(jumps, base):
     m2 = (cs[-1] - cs[:-1]) / (n - k)
     best = int(np.argmax(w1 * (1.0 - w1) * (m2 - m1) ** 2))
     lo, hi, wlo = float(m1[best]), float(m2[best]), float(w1[best])
-    if hi - lo < 12.0 or wlo < 0.05 or wlo > 0.95:
-        return base
-    return min(max(base, lo + 0.35 * (hi - lo)), 12.0)
+    if hi - lo < 12.0 or wlo < 0.05 or wlo > 0.99 or n - best - 1 < 3:
+        return None
+    return lo, hi
 
 
-def detect_hits(key, sr, p):
+def detect_hits(key, sr, p, others=None):
     """Coups de l'élément isolé : liste de (échantillon de départ, niveau crête).
     - passe-haut à phase nulle (« spike_hp_hz ») avant toute détection : retire le corps grave qui s'étale
       d'un coup à l'autre (roulements, doubles grosses caisses) et garde l'attaque, sans décalage dans le temps ;
@@ -558,8 +560,9 @@ def detect_hits(key, sr, p):
     - départ précis à l'échantillon : premier point où le signal filtré dépasse le niveau des 6 ms précédentes
       de 30 % de la hauteur du nouveau coup ; la crête (dynamique du spike) est lue sur le signal filtré ;
     - 20 ms de silence ajoutés devant : un coup pile au début de l'item (item coupé juste avant) est détecté ;
-    - fûts : confirmation par le saut d'énergie des aigus à l'attaque (« spike_conf_hz »), seuil adapté à la
-      piste (conf_threshold) : les remontées de la résonance dans la queue ne sont plus prises pour des coups."""
+    - fûts : confirmation de l'attaque (saut d'énergie des aigus, ou de la bande si les aigus ne suffisent pas),
+      seuil adapté à la piste : les remontées de la résonance dans la queue ne sont plus prises pour des coups ;
+    - others : départs des autres fûts du même micro (séparés par l'IA), contre la vibration par sympathie."""
     import numpy as np
     from scipy import ndimage
     from scipy.signal import butter, sosfiltfilt, lfilter
@@ -604,48 +607,98 @@ def detect_hits(key, sr, p):
             continue
         above = np.flatnonzero(seg[:pk_i + 1] >= tail + 0.3 * (pk - tail))
         cands.append((a0 + (int(above[0]) if len(above) else pk_i), pk))
-    # confirmation par les aigus (« spike_conf_hz ») : un vrai coup = attaque (baguette, batte, timbre) qui
-    # apporte d'un coup de l'énergie dans les aigus ; une remontée de la résonance (modes du fût qui battent,
-    # 2e grande oscillation du fût juste après l'attaque, piste IA qui « pompe ») n'en apporte presque pas.
-    # Saut = énergie des aigus sur les 2 ms après le départ / sur les 3 ms avant.
+    # Confirmation de l'attaque (« spike_conf_hz ») : un vrai coup = attaque (baguette, batte) ; une remontée de
+    # la résonance (modes du fût qui battent, 2e grande oscillation du fût juste après l'attaque, piste IA qui
+    # « pompe ») n'en est pas une. Deux indices, mesurés sur chaque candidat :
+    #   aigus : énergie au-dessus de spike_conf_hz, 2 ms après le départ / 3 ms avant (le plus sûr) ;
+    #   bande : énergie de la bande détectée (au-dessus de spike_hp_hz), 5 ms après / 10 ms avant ; il sert
+    #           quand les aigus ne séparent pas les familles (caisse claire dessous : le timbre frise en continu).
+    # Seuil adapté à la piste : au tiers de l'écart entre la famille des remontées et celle des vrais coups.
+    global LAST_INFO
+    LAST_INFO = ""
     conf_hz = float(p.get("spike_conf_hz", 0) or 0)
-    jumps, thr = None, 0.0
+    jumps, thr, near_thr, lvl_floor = None, 0.0, 0.0, 0.0
     if conf_hz > 0 and cands:
+        base = float(p.get("spike_conf_db", 4))
         sos_h = butter(2, min(conf_hz, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
         kh2 = sosfiltfilt(sos_h, k) ** 2
-        h_top = 10.0 * np.log10(max(float(ndimage.maximum_filter1d(kh2, size=max(3, int(0.002 * sr))).max()), 1e-20))
-        if h_top >= 20.0 * np.log10(max(float(rms.max()), 1e-10)) - 45.0:   # sinon : piste sans aigus
-            c_after, c_pre, c_gap = max(1, int(0.002 * sr)), int(0.003 * sr), int(0.0005 * sr)
-            h_floor = h_top - float(p.get("onset_db", 40)) - 10.0
-            jumps = []
-            for onset, _ in cands:
-                e_after = float(np.mean(kh2[onset:min(n, onset + c_after)])) if onset < n else 0.0
-                b0, b1 = max(0, onset - c_pre), max(0, onset - c_gap)
-                e_before = float(np.mean(kh2[b0:b1])) if b1 > b0 else 0.0
-                jdb = 10.0 * np.log10((e_after + 1e-20) / (e_before + 1e-20))
-                jumps.append(jdb if 10.0 * np.log10(e_after + 1e-20) >= h_floor else -99.0)
-            jumps = np.array(jumps)
-            # seuil mesuré sur les candidats espacés de l'écart minimal (comme le serait la détection seule)
-            prov, lp = [], -10 * gap
-            for i, (onset, _) in enumerate(cands):
-                if onset - lp >= gap:
-                    prov.append(i)
-                    lp = onset
-            jp = jumps[prov]
-            thr = conf_threshold(jp[jp > -90.0], float(p.get("spike_conf_db", 4)))   # sans les trop faibles
+        kl2 = k * k
+        c2, c3, c5, c10, c05 = (max(1, int(x * sr)) for x in (0.002, 0.003, 0.005, 0.010, 0.0005))
+
+        def jump(e2, onset, after, before):
+            ea = float(np.mean(e2[onset:min(n, onset + after)])) if onset < n else 0.0
+            b0, b1 = max(0, onset - before), max(0, onset - c05)
+            eb = float(np.mean(e2[b0:b1])) if b1 > b0 else 0.0
+            return 10.0 * np.log10((ea + 1e-20) / (eb + 1e-20))
+        h_top = 10.0 * np.log10(max(float(ndimage.maximum_filter1d(kh2, size=max(3, c2)).max()), 1e-20))
+        h_ok = h_top >= 20.0 * np.log10(max(float(rms.max()), 1e-10)) - 45.0   # la piste a des aigus
+        h_floor = h_top - float(p.get("onset_db", 40)) - 10.0
+        jh, jl = [], []
+        for onset, _ in cands:
+            e_h = float(np.mean(kh2[onset:min(n, onset + c2)])) if onset < n else 0.0
+            jh.append(jump(kh2, onset, c2, c3) if h_ok and 10.0 * np.log10(e_h + 1e-20) >= h_floor else -99.0)
+            jl.append(jump(kl2, onset, c5, c10))
+        jh, jl = np.array(jh), np.array(jl)
+        # familles mesurées sur les candidats espacés de l'écart minimal (comme le serait la détection seule)
+        prov, lp = [], -10 * gap
+        for i, (onset, _) in enumerate(cands):
+            if onset - lp >= gap:
+                prov.append(i)
+                lp = onset
+        jhp = jh[prov]
+        jhv = jhp[jhp > -90.0]
+        sh = conf_split(jhv)
+        # sans deux familles dans les aigus : soit presque tous les candidats ont une attaque nette (roulement,
+        # doubles : seuil fixe), soit les aigus ne marquent pas les coups (caisse claire dessous) : indice « bande »
+        clear = len(jhv) > 0 and float(np.mean(jhv >= base)) >= 0.5
+        sl = conf_split(jl[prov]) if (sh is None and not clear) else None
+        if sh is not None:
+            jumps, thr = jh, min(max(base, sh[0] + 0.35 * (sh[1] - sh[0])), 12.0)
+            LAST_INFO = "attaque par les aigus, seuil %.1f dB" % thr
+        elif sl is not None:
+            jumps, thr = jl, min(max(base, sl[0] + 0.35 * (sl[1] - sl[0])), 15.0)
+            # indice moins précis : on écarte aussi ce qui est à plus de 15 dB sous les coups forts (le timbre
+            # qui frise sous un autre élément ressemble à une ghost note)
+            lvl_floor = float(np.percentile([pk for _, pk in cands], 90)) * 10.0 ** (-15.0 / 20.0)
+            LAST_INFO = "attaque par la bande, seuil %.1f dB" % thr
+        elif h_ok:
+            jumps, thr = jh, base
+            LAST_INFO = "attaque par les aigus, seuil fixe %.1f dB" % thr
+        near_thr = max(thr, base + 4.0)
     # 2e passage : écart minimal entre deux coups ; dans les 10 ms qui suivent l'écart minimal, là où tombent
     # les doubles détections (2e grande oscillation du fût), il faut au moins le seuil fixe + 4 dB
     hits, last = [], -10 * gap
-    near_thr = max(thr, float(p.get("spike_conf_db", 4)) + 4.0)
     for i, (onset, pk) in enumerate(cands):
         if onset - last < gap:                                     # même coup détecté deux fois
             continue
         if jumps is not None:
             need = near_thr if onset - last < gap + int(0.010 * sr) else thr
-            if jumps[i] < need:
+            if jumps[i] < need or pk < lvl_floor:
                 continue                                           # remontée de la queue, pas un coup
         hits.append((max(0, onset - pad), pk))
         last = onset
+    floor_db = float(p.get("spike_floor_db", 0) or 0)
+    if floor_db > 0 and hits:
+        # plancher de niveau : sur un micro de tom, les coups du tom voisin arrivent par la repisse (l'IA range
+        # tous les toms ensemble) bien plus bas que les coups du tom du micro
+        lim = float(np.percentile([pk for _, pk in hits], 90)) * 10.0 ** (-floor_db / 20.0)
+        hits = [(o, pk) for o, pk in hits if pk >= lim]
+    weak_db = float(p.get("spike_weak_db", 0) or 0)
+    if others is not None and len(others) and weak_db > 0 and len(hits) >= 4:
+        # vibration par sympathie (timbre de la caisse claire qui frise quand la grosse caisse ou un tom frappe) :
+        # un coup faible (plus de « spike_weak_db » sous les coups forts) qui tombe avec un coup d'un autre fût
+        # du même micro (à 12 ms près) n'est pas un coup de l'élément
+        lim = float(np.percentile([pk for _, pk in hits], 90)) * 10.0 ** (-weak_db / 20.0)
+        oth = np.sort(np.asarray(others, dtype=np.int64))
+        tol = int(0.012 * sr)
+        kept = []
+        for o, pk in hits:
+            if pk < lim:
+                j = int(np.searchsorted(oth, o))
+                if (j < len(oth) and oth[j] - o <= tol) or (j > 0 and o - oth[j - 1] <= tol):
+                    continue
+            kept.append((o, pk))
+        hits = kept
     return hits
 
 
@@ -747,8 +800,21 @@ def process_task(sep, t, i, tmp, st):
     open_pct, nhits, depth, nmidi = -1, -1, 0, -1
     hits = None
     if len(ys) == 1 and (render == "spike" or t.get("midi")):
-        # coups détectés sur l'élément isolé par l'IA (avant tout rendu) : servent au Spike et au MIDI
-        hits = detect_hits(ys[0].mean(axis=1), sr, t.get("gate") or {})
+        # coups détectés sur l'élément isolé par l'IA (avant tout rendu) : servent au Spike et au MIDI ;
+        # les autres fûts du même micro (grosse caisse, caisse claire, toms) servent contre la vibration par sympathie
+        targets = set(t["outputs"][0]["targets"])
+        drums = [p_ for c, p_ in stems if c in ("kick", "snare", "toms") and c not in targets]
+        others = None
+        if drums:
+            other = None
+            for p_ in drums:
+                other = load(p_).copy() if other is None else other + load(p_)
+            if lag:
+                other = shift(other, lag)
+            others = [o for o, _ in detect_hits(other.mean(axis=1), sr, {"onset_db": 40, "spike_rise_db": 6,
+                                                "spike_gap_ms": 20, "spike_hp_hz": 150, "spike_win_ms": 5})]
+        hits = detect_hits(ys[0].mean(axis=1), sr, t.get("gate") or {}, others)
+        print("Piste %d : coups, %s" % (i, LAST_INFO or "sans confirmation"))
     if t.get("midi") and hits is not None:
         write_midi_hits(t["midi"], hits, sr)
         nmidi = len(hits)
@@ -1191,17 +1257,21 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   spike_rise_db / spike_gap_ms : rendu Spike, montée minimale (dB en 4 ms) et écart minimal entre deux coups
 --   spike_hp_hz : rendu Spike, passe-haut appliqué avant la détection (retire le corps grave : roulements nets)
 --   spike_win_ms : rendu Spike, fenêtre de l'enveloppe de détection (courte = suit les roulements serrés)
---   spike_conf_hz / spike_conf_db : rendus Spike et MIDI, confirmation d'un coup par le saut d'énergie des aigus
---                (au-dessus de X Hz) à l'attaque, d'au moins Y dB : élimine les faux coups dans les queues
---                (0 = désactivée ; caisse claire plus exigeante à cause du timbre qui garde des aigus)
+--   spike_conf_hz / spike_conf_db : rendus Spike et MIDI, confirmation de l'attaque par le saut d'énergie des
+--                aigus (au-dessus de X Hz), ou de la bande si les aigus ne suffisent pas ; seuil adapté à chaque
+--                piste, au moins Y dB : élimine les faux coups dans les queues (0 = désactivée)
+--   spike_weak_db : rendus Spike et MIDI, un coup à plus de X dB sous les coups forts qui tombe avec un coup
+--                d'un autre fût du même micro est ignoré (timbre qui frise sur la grosse caisse ; 0 = désactivé)
+--   spike_floor_db : rendus Spike et MIDI, coups ignorés à plus de X dB sous les coups forts (toms : le tom
+--                voisin, que l'IA range avec les toms, arrive par la repisse ; 0 = désactivé)
 local GATE_PARAMS = {
-  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2 },
-  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, mask_db = 8, hold_ms = 10, release_ms = 20, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 4 },
-  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 30, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2 },
-  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5, spike_conf_hz = 0, spike_conf_db = 4 },
-  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
-  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
-  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
+  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2, spike_weak_db = 0, spike_floor_db = 0 },
+  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, mask_db = 8, hold_ms = 10, release_ms = 20, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 4, spike_weak_db = 12, spike_floor_db = 0 },
+  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 30, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2, spike_weak_db = 0, spike_floor_db = 18 },
+  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5, spike_conf_hz = 0, spike_conf_db = 4, spike_weak_db = 0, spike_floor_db = 0 },
+  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4, spike_weak_db = 0, spike_floor_db = 0 },
+  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4, spike_weak_db = 0, spike_floor_db = 0 },
+  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4, spike_weak_db = 0, spike_floor_db = 0 },
 }
 
 -- Option MIDI du mode micro : piste « <nom> - MIDI » sous la piste, une note par coup (vélocité = force du
@@ -1377,7 +1447,7 @@ local function gate_json(g)
   if not g then return "null" end
   local parts = {}
   for _, k in ipairs({ "onset_db", "tail_db", "margin_db", "mask_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
-                        "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms", "spike_conf_hz", "spike_conf_db" }) do
+                        "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms", "spike_conf_hz", "spike_conf_db", "spike_weak_db", "spike_floor_db" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
   return "{" .. table.concat(parts, ", ") .. "}"

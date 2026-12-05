@@ -1,8 +1,15 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.12
+-- @version 4.13
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.13 : Spike et MIDI, réglés sur une vraie batterie (kick, caisse claire dessus et dessous, 2 toms) :
+--           - caisse claire dessous : quand les aigus ne marquent pas les coups (le timbre frise en continu),
+--             l'attaque est jugée sur l'énergie de toute la caisse ; les coups faibles qui tombent avec un coup
+--             de grosse caisse ou de tom du même micro (timbre qui frise par sympathie) sont ignorés
+--             (piste d'essai : 76 coups manqués et 18 en trop -> 1 et 1) ;
+--           - toms : les coups du tom voisin, qui arrivent par la repisse, sont ignorés (18 dB sous les coups) ;
+--           - le journal indique l'indice d'attaque et le seuil retenus pour chaque piste
 --   v4.12 : Spike et MIDI, réglé sur une vraie caisse claire : le seuil de confirmation par les aigus s'adapte
 --           à chaque piste (il se place entre les remontées de la queue et les vrais coups) ; juste après
 --           un coup, là où tombaient les doubles (2e grande oscillation du fût), il faut un saut plus net.
