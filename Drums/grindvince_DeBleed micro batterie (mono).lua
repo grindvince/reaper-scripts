@@ -1,8 +1,11 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.9
+-- @version 4.10
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.10 : caisse claire : 20 ms minimum entre deux coups (au lieu de 12) contre les doubles détections
+--           juste après l'attaque (les triples croches passent jusqu'à 375 BPM) ; confirmation par les aigus
+--           ramenée de 4 à 3 dB : les doubles croches rapides (300 BPM) ne perdent plus de coups
 --   v4.9 : piste MIDI : notes courtes (quadruple croche) comme des impacts, items affichés directement en
 --          losanges (mode batterie) dans l'éditeur MIDI, nom de la note sur la piste (« Grosse caisse »...)
 --   v4.8 : Spike et MIDI : plus de faux coups dans les queues. Un coup doit apporter d'un coup de l'énergie
