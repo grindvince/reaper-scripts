@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="e48276da1692678fc02ef577009c283166ec1ebb">
+<index version="1" name="grindvince" commit="8a9b41b05dee15c51060f2c5b8caecd4e52f8e81">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -507,6 +507,70 @@ v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/e48276da1692678fc02ef577009c283166ec1ebb/Drums/grindvince_DeBleed%20micro%20batterie%20(mono).lua</source>
         <source file="grindvince_DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/e48276da1692678fc02ef577009c283166ec1ebb/Drums/grindvince_DeBleed%20overheads.lua</source>
         <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/e48276da1692678fc02ef577009c283166ec1ebb/Drums/DeBleed/DeBleed_core.lua</source>
+      </version>
+      <version name="4.15" author="Vincent (grindvince)" time="2026-12-05T10:39:07Z">
+        <changelog><![CDATA[v4.15 : Spike et MIDI : le filtre contre le timbre qui frise par sympathie ne s'applique plus qu'à la
+caisse claire dessous ; sur la caisse claire dessus, il écartait un vrai coup faible (l'IA laisse
+parfois un peu de l'attaque de la caisse dans la piste de la grosse caisse ou des toms)
+v4.14 : Spike devient une option, comme MIDI : le rendu (nouvelle prise) se choisit entre DeBleed, Hybride
+et Porte, recliquer sur le rendu actif le désactive ; Spike et MIDI s'ajoutent à n'importe quel
+rendu ou s'utilisent seuls. Une piste sans rendu ni option est ignorée. Les pistes réglées en
+Spike par une version précédente sont reprises en « aucun rendu + Spike »
+v4.13 : Spike et MIDI, réglés sur une vraie batterie (kick, caisse claire dessus et dessous, 2 toms) :
+- caisse claire dessous : quand les aigus ne marquent pas les coups (le timbre frise en continu),
+l'attaque est jugée sur l'énergie de toute la caisse ; les coups faibles qui tombent avec un coup
+de grosse caisse ou de tom du même micro (timbre qui frise par sympathie) sont ignorés
+(piste d'essai : 76 coups manqués et 18 en trop -> 1 et 1) ;
+- toms : les coups du tom voisin, qui arrivent par la repisse, sont ignorés (18 dB sous les coups) ;
+- le journal indique l'indice d'attaque et le seuil retenus pour chaque piste
+v4.12 : Spike et MIDI, réglé sur une vraie caisse claire : le seuil de confirmation par les aigus s'adapte
+à chaque piste (il se place entre les remontées de la queue et les vrais coups) ; juste après
+un coup, là où tombaient les doubles (2e grande oscillation du fût), il faut un saut plus net.
+Sur la piste d'essai : 16 fausses détections retirées, aucun vrai coup perdu (flams compris)
+v4.11 : caisse claire : confirmation par les aigus remise à 4 dB (à 3 dB, les remontées de la queue
+repassaient) ; l'écart minimal de 20 ms entre deux coups est conservé
+v4.10 : caisse claire : 20 ms minimum entre deux coups (au lieu de 12) contre les doubles détections
+juste après l'attaque (les triples croches passent jusqu'à 375 BPM) ; confirmation par les aigus
+ramenée de 4 à 3 dB : les doubles croches rapides (300 BPM) ne perdent plus de coups
+v4.9 : piste MIDI : notes courtes (quadruple croche) comme des impacts, items affichés directement en
+losanges (mode batterie) dans l'éditeur MIDI, nom de la note sur la piste (« Grosse caisse »...)
+v4.8 : Spike et MIDI : plus de faux coups dans les queues. Un coup doit apporter d'un coup de l'énergie
+dans les aigus (attaque de la baguette ou de la batte) ; les remontées de la résonance (modes des
+fûts qui battent, piste IA qui pompe) n'en apportent pas et sont ignorées. Porte inchangée
+v4.7 : option MIDI par piste (combinable avec tous les rendus) : piste « <piste> - MIDI » avec une note
+par coup, détectée sur l'élément isolé (même détecteur que le Spike), vélocité = force du coup,
+canal 10. Note General MIDI proposée selon l'élément (kick 36, caisse claire 38, toms 48/45/43/41
+d'après le nom de la piste, charley 42, ride 51, crash 49), modifiable dans un menu, mémorisée
+v4.6 : porte plus serrée (Porte et Hybride) : elle ne garde que le signal utile. Elle se ferme aussi dès
+que la queue est couverte par la repisse présente sur le micro à ce moment-là (réglage mask_db),
+et plus seulement quand elle passe sous le résidu de l'IA ; hold et release raccourcis
+v4.5 : porte corrigée (rendus Porte et Hybride) : elle restait ouverte presque tout le temps. La piste IA
+sert de clé de sidechain avec un seuil automatique placé juste au-dessus de la repisse que l'IA a
+laissée (mesurée sur chaque piste) : queues et résonances gardées tant qu'elles dépassent la
+repisse, puis vraie fermeture entre les coups. En hybride, les aigus d'origine suivent les aigus
+de l'élément isolé (clic du kick, timbre de la caisse claire) et non sa queue grave. Le résumé
+affiche le seuil retenu pour chaque piste
+v4.4 : rendu Spike plus fiable sur les roulements et les doubles : passe-haut (sans décalage) appliqué
+avant la détection (200 Hz pour kick, caisse claire et toms ; 1 kHz pour les cymbales), enveloppe
+de détection plus courte pour les fûts, départ du coup recalé plus finement ; un coup placé pile
+au début de l'item est maintenant détecté
+v4.3 : 4e rendu « Spike » : piste « <piste> - Spike » créée sous la piste, une impulsion par coup détecté
+sur l'élément isolé (départ précis à l'échantillon, dynamique conservée, coup le plus fort à -1 dBFS),
+sans envoi vers le master et envoyée sur les entrées 3/4 de la piste : pour piloter une porte en
+sidechain (Drum Gate 2...) ou un déclencheur (Trigger 2...)
+v4.2 : trois rendus par piste dans l'action micros : DeBleed (IA seule), Hybride (graves IA + aigus
+d'origine ouverts sur les coups) et Porte (son d'origine ouvert/fermé par l'IA, queues et
+résonances conservées) ; nouvelle fenêtre de réglages à boutons (qualité, élément, rendu),
+choix mémorisés dans chaque piste ; qualité à boutons aussi pour l'action overheads
+v4.1 : scripts renommés avec le préfixe grindvince_ (actions « grindvince_DeBleed ... ») ;
+réattribuer raccourcis/boutons et désinstaller l'ancien paquet DeBleed (obsolète) dans ReaPack
+v4.0 : nouvelle action « DeBleed overheads » : sépare un overhead ou un room en pistes Kick, Snare, Toms,
+Cymbales et Reste (dossier sous la piste ; éléments + Reste = original exact) ; cœur commun aux deux actions
+v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
+v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/8a9b41b05dee15c51060f2c5b8caecd4e52f8e81/Drums/grindvince_DeBleed%20micro%20batterie%20(mono).lua</source>
+        <source file="grindvince_DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/8a9b41b05dee15c51060f2c5b8caecd4e52f8e81/Drums/grindvince_DeBleed%20overheads.lua</source>
+        <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/8a9b41b05dee15c51060f2c5b8caecd4e52f8e81/Drums/DeBleed/DeBleed_core.lua</source>
       </version>
     </reapack>
     <reapack name="grindvince_Drum Rebuilder.lua" type="script" desc="grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
