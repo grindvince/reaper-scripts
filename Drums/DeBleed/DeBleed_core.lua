@@ -443,7 +443,8 @@ def gate_gain(key, sr, p, orig, band_hz=0):
     dkf = env_db(key, sr, env_ms)
     if float(dkf.max()) < -100:
         return closed
-    hits = detect_hits(key, sr, p)
+    # coups candidats sans la confirmation par les aigus : la porte gère elle-même les queues (seuil, repisse)
+    hits = detect_hits(key, sr, dict(p, spike_conf_hz=0))
     if not hits:
         return closed
     cand = np.array([o for o, _ in hits], dtype=np.int64)
@@ -533,7 +534,9 @@ def detect_hits(key, sr, p):
       au moins « spike_gap_ms » après le précédent ;
     - départ précis à l'échantillon : premier point où le signal filtré dépasse le niveau des 6 ms précédentes
       de 30 % de la hauteur du nouveau coup ; la crête (dynamique du spike) est lue sur le signal filtré ;
-    - 20 ms de silence ajoutés devant : un coup pile au début de l'item (item coupé juste avant) est détecté."""
+    - 20 ms de silence ajoutés devant : un coup pile au début de l'item (item coupé juste avant) est détecté ;
+    - fûts : confirmation par le saut d'énergie des aigus à l'attaque (« spike_conf_hz ») : les remontées de la
+      résonance dans la queue ne sont plus prises pour des coups."""
     import numpy as np
     from scipy import ndimage
     from scipy.signal import butter, sosfiltfilt, lfilter
@@ -564,6 +567,21 @@ def detect_hits(key, sr, p):
     hits, last = [], -10 * gap
     look = int(0.02 * sr)
     pre_n = int(0.006 * sr)
+    # confirmation par les aigus (« spike_conf_hz ») : un vrai coup = attaque (baguette, batte, timbre) qui
+    # apporte d'un coup de l'énergie dans les aigus ; une remontée de la résonance (modes du fût qui battent,
+    # piste IA qui « pompe ») n'en apporte pas. Comparaison : énergie des aigus sur les 2 ms après le départ /
+    # sur les 3 ms avant ; il faut au moins « spike_conf_db » de saut.
+    kh2 = None
+    conf_hz = float(p.get("spike_conf_hz", 0) or 0)
+    if conf_hz > 0:
+        sos_h = butter(2, min(conf_hz, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
+        kh2 = sosfiltfilt(sos_h, k) ** 2
+        h_top = 10.0 * np.log10(max(float(ndimage.maximum_filter1d(kh2, size=max(3, int(0.002 * sr))).max()), 1e-20))
+        if h_top < 20.0 * np.log10(max(float(rms.max()), 1e-10)) - 45.0:
+            kh2 = None                               # piste sans aigus : pas de confirmation possible
+        conf_db = float(p.get("spike_conf_db", 4))
+        h_range = float(p.get("onset_db", 40)) + 10.0
+        c_after, c_pre, c_gap = max(1, int(0.002 * sr)), int(0.003 * sr), int(0.0005 * sr)
     for st in starts:
         a0 = max(0, st - w)
         pre = ak[max(0, a0 - pre_n):a0]
@@ -579,6 +597,13 @@ def detect_hits(key, sr, p):
         onset = a0 + (int(above[0]) if len(above) else pk_i)
         if onset - last < gap:                                     # même coup détecté deux fois
             continue
+        if kh2 is not None:
+            e_after = float(np.mean(kh2[onset:min(n, onset + c_after)])) if onset < n else 0.0
+            b0, b1 = max(0, onset - c_pre), max(0, onset - c_gap)
+            e_before = float(np.mean(kh2[b0:b1])) if b1 > b0 else 0.0
+            if (10.0 * np.log10((e_after + 1e-20) / (e_before + 1e-20)) < conf_db
+                    or 10.0 * np.log10(e_after + 1e-20) < h_top - h_range):
+                continue                                           # remontée de la queue, pas un coup
         hits.append((max(0, onset - pad), pk))
         last = onset
     return hits
@@ -1126,14 +1151,17 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   spike_rise_db / spike_gap_ms : rendu Spike, montée minimale (dB en 4 ms) et écart minimal entre deux coups
 --   spike_hp_hz : rendu Spike, passe-haut appliqué avant la détection (retire le corps grave : roulements nets)
 --   spike_win_ms : rendu Spike, fenêtre de l'enveloppe de détection (courte = suit les roulements serrés)
+--   spike_conf_hz / spike_conf_db : rendus Spike et MIDI, confirmation d'un coup par le saut d'énergie des aigus
+--                (au-dessus de X Hz) à l'attaque, d'au moins Y dB : élimine les faux coups dans les queues
+--                (0 = désactivée ; caisse claire plus exigeante à cause du timbre qui garde des aigus)
 local GATE_PARAMS = {
-  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5 },
-  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, mask_db = 8, hold_ms = 10, release_ms = 20, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5 },
-  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 30, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5 },
-  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5 },
-  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
-  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
+  kick    = { onset_db = 25, tail_db = 35, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 6, spike_gap_ms = 25, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2 },
+  snare   = { onset_db = 30, tail_db = 35, margin_db = 6, mask_db = 8, hold_ms = 10, release_ms = 20, attack_ms = 2, range_db = 60, env_ms = 5, xover = 2000, spike_rise_db = 4, spike_gap_ms = 12, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 4 },
+  toms    = { onset_db = 25, tail_db = 45, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 30, attack_ms = 2, range_db = 60, env_ms = 5, xover = 1500, spike_rise_db = 5, spike_gap_ms = 30, spike_hp_hz = 200, spike_win_ms = 5, spike_conf_hz = 1500, spike_conf_db = 2 },
+  hihat   = { onset_db = 30, tail_db = 30, margin_db = 6, mask_db = 6, hold_ms = 5, release_ms = 15, attack_ms = 2, range_db = 60, env_ms = 5, xover = 5000, spike_rise_db = 4, spike_gap_ms = 20, spike_hp_hz = 1000, spike_win_ms = 5, spike_conf_hz = 0, spike_conf_db = 4 },
+  ride    = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
+  crash   = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
+  cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12, spike_conf_hz = 0, spike_conf_db = 4 },
 }
 
 -- Option MIDI du mode micro : piste « <nom> - MIDI » sous la piste, une note par coup (vélocité = force du
@@ -1309,7 +1337,7 @@ local function gate_json(g)
   if not g then return "null" end
   local parts = {}
   for _, k in ipairs({ "onset_db", "tail_db", "margin_db", "mask_db", "hold_ms", "release_ms", "attack_ms", "range_db", "env_ms",
-                        "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms" }) do
+                        "spike_rise_db", "spike_gap_ms", "spike_hp_hz", "spike_win_ms", "spike_conf_hz", "spike_conf_db" }) do
     parts[#parts + 1] = ('"%s": %s'):format(k, string.format("%g", g[k]))
   end
   return "{" .. table.concat(parts, ", ") .. "}"
