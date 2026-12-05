@@ -601,6 +601,22 @@ def spike_track(hits, n, sr):
     return y
 
 
+def write_midi_hits(path, hits, sr):
+    """Coups pour la piste MIDI : une ligne « départ en secondes, vélocité » par coup. La vélocité suit la
+    courbe standard des samplers (niveau = 40·log10(v/127) dB) : rejouée, la note retrouve la dynamique
+    enregistrée. Référence = coups forts (98e centile), pour qu'un coup isolé hors norme n'écrase pas les autres."""
+    import numpy as np
+    lines = []
+    if hits:
+        pks = np.array([pk for _, pk in hits], dtype="float64")
+        ref = float(np.percentile(pks, 98)) if len(pks) >= 20 else float(pks.max())
+        for onset, pk in hits:
+            v = int(round(127.0 * min(1.0, pk / max(ref, 1e-12)) ** 0.5))
+            lines.append("%.6f %d" % (onset / float(sr), max(1, min(127, v))))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+
+
 def write_audio(path, y, sr, subtype):
     """Écrit le fichier ; en format entier, écrête au lieu de laisser le signal « boucler ». Renvoie 1 si écrêté."""
     import numpy as np
@@ -663,9 +679,16 @@ def process_task(sep, t, i, tmp, st):
     if lag:
         ys = [shift(y, lag) for y in ys]
     render = t.get("render") or "ia"
-    open_pct, nhits, depth = -1, -1, 0
-    if render == "spike" and len(ys) == 1:
+    open_pct, nhits, depth, nmidi = -1, -1, 0, -1
+    hits = None
+    if len(ys) == 1 and (render == "spike" or t.get("midi")):
+        # coups détectés sur l'élément isolé par l'IA (avant tout rendu) : servent au Spike et au MIDI
         hits = detect_hits(ys[0].mean(axis=1), sr, t.get("gate") or {})
+    if t.get("midi") and hits is not None:
+        write_midi_hits(t["midi"], hits, sr)
+        nmidi = len(hits)
+        print("Piste %d : piste MIDI, %d notes" % (i, nmidi))
+    if render == "spike" and len(ys) == 1:
         nhits = len(hits)
         ys[0] = spike_track(hits, n, sr)[:, None]
         print("Piste %d : piste spike, %d coups detectes" % (i, nhits))
@@ -698,7 +721,7 @@ def process_task(sep, t, i, tmp, st):
     print("Piste %d : %d Hz, %s, %d fichier(s), decalage corrige %+d echantillon(s), alignement %s%s"
           % (i, sr, subtype, len(outs), lag, "verifie" if verified else "non verifiable (piste quasi vide)",
              ", ECRETAGE au-dessus de 0 dBFS" if clipped else ""))
-    return "%d|%d|%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct, nhits, int(round(depth)))
+    return "%d|%d|%d|%d|%d|%d|%d" % (lag, 1 if verified else 0, clipped, open_pct, nhits, int(round(depth)), nmidi)
 
 
 def run_batch(job_path):
@@ -1113,6 +1136,44 @@ local GATE_PARAMS = {
   cymbals = { onset_db = 30, tail_db = 40, margin_db = 6, mask_db = 6, hold_ms = 15, release_ms = 40, attack_ms = 2, range_db = 60, env_ms = 5, xover = 4000, spike_rise_db = 4, spike_gap_ms = 40, spike_hp_hz = 1000, spike_win_ms = 12 },
 }
 
+-- Option MIDI du mode micro : piste « <nom> - MIDI » sous la piste, une note par coup (vélocité = force du
+-- coup), canal 10. Mémorisée dans chaque piste : « 1:36 » (activée, note 36) ou « 0:36 » (désactivée).
+local MIDI_KEY = "P_EXT:DeBleed_midi"
+local MIDI_CHAN = 9                       -- canal 10 (General MIDI batterie)
+-- Notes General MIDI, lues par EZdrummer, Superior Drummer, Addictive Drums, MT Power Drum Kit...
+local GM_NOTES = {
+  { 36, "Grosse caisse" }, { 35, "Grosse caisse 2" }, { 38, "Caisse claire" }, { 40, "Caisse claire 2" },
+  { 37, "Cercle (side stick)" }, { 50, "Tom aigu" }, { 48, "Tom médium aigu" }, { 47, "Tom médium" },
+  { 45, "Tom grave" }, { 43, "Tom basse" }, { 41, "Tom basse grave" }, { 42, "Charley fermé" },
+  { 44, "Charley pied" }, { 46, "Charley ouvert" }, { 51, "Ride" }, { 53, "Cloche du ride" },
+  { 49, "Crash" }, { 57, "Crash 2" }, { 52, "China" }, { 55, "Splash" },
+}
+local GM_NAME = {}
+for _, g in ipairs(GM_NOTES) do GM_NAME[g[1]] = g[2] end
+
+local function note_label(n)
+  return GM_NAME[n] and (n .. " " .. GM_NAME[n]) or ("Note " .. n)
+end
+
+-- Note proposée d'après l'élément ; pour les toms, d'après le nom de la piste (Tom 1 = aigu ... floor = basse)
+local function default_note(key, name)
+  if key == "toms" then
+    local low = (name or ""):lower()
+    if low:find("floor", 1, true) or low:find("basse", 1, true) or low:find("%f[%a]ft%f[%A]") then return 43 end
+    local d = low:match("(%d)")
+    return ({ ["1"] = 48, ["2"] = 45, ["3"] = 43, ["4"] = 41 })[d or ""] or 47
+  end
+  return ({ kick = 36, snare = 38, hihat = 42, ride = 51, crash = 49, cymbals = 49 })[key] or 36
+end
+
+local function stored_midi(track)
+  local ok, v = R.GetSetMediaTrackInfo_String(track, MIDI_KEY, "", false)
+  if not ok then return nil end
+  local on, note = v:match("^([01]):(%d+)$")
+  if not on then return nil end
+  return on == "1", math.max(0, math.min(127, tonumber(note)))
+end
+
 local function stored_render(track)
   local ok, v = R.GetSetMediaTrackInfo_String(track, RENDER_KEY, "", false)
   if ok and RENDER_TXT[v] then return v end
@@ -1273,6 +1334,7 @@ local function job_json(tasks, overlap)
       '"render": ' .. jstr(j.render or "ia"),
       '"xover": ' .. string.format("%g", (j.gate and j.gate.xover) or 1500),
       '"gate": ' .. gate_json(j.gate),
+      '"midi": ' .. (j.midi_file and jstr(j.midi_file) or "null"),
     }, ", ") .. "}"
   end
   return "{" .. table.concat({
@@ -1465,6 +1527,62 @@ local function import_spike(j)
   R.UpdateArrange()
 end
 
+-- Option MIDI : piste « <nom> - MIDI » sous la piste, un item MIDI à la place de l'item d'origine
+local function read_hits(path)
+  local f = io.open(path, "r")
+  if not f then error("liste des coups introuvable") end
+  local hits = {}
+  for line in f:lines() do
+    local t, v = line:match("^([%d%.eE%-]+)%s+(%d+)")
+    if t then hits[#hits + 1] = { tonumber(t), tonumber(v) } end
+  end
+  f:close()
+  return hits
+end
+
+local function import_midi(j)
+  if not R.ValidatePtr2(0, j.item, "MediaItem*") then error("l'item a été supprimé pendant le traitement") end
+  local hits = read_hits(j.midi_file)
+  os.remove(j.midi_file)
+  R.Undo_BeginBlock2(0)
+  R.PreventUIRefresh(1)
+  local src = R.GetMediaItem_Track(j.item)
+  local _, pname = R.GetTrackName(src)
+  local name = pname .. " - MIDI"
+  local tr = track_by_name(name) or insert_track_after(src, name)
+  local pos = R.GetMediaItemInfo_Value(j.item, "D_POSITION")
+  local len = R.GetMediaItemInfo_Value(j.item, "D_LENGTH")
+  local it = same_item(tr, pos, len)
+  local take = it and R.GetActiveTake(it)
+  if take and R.TakeIsMIDI(take) then
+    -- même item déjà traité : ses notes sont remplacées par la nouvelle détection
+    local _, nn = R.MIDI_CountEvts(take)
+    for k = nn - 1, 0, -1 do R.MIDI_DeleteNote(take, k) end
+  else
+    it = R.CreateNewMIDIItemInProj(tr, pos, pos + len, false)
+    take = R.GetActiveTake(it)
+  end
+  local n = 0
+  for k, h in ipairs(hits) do
+    if h[1] < len then
+      local t0 = pos + h[1]
+      local t1 = t0 + 0.05                                     -- note de 50 ms ...
+      if hits[k + 1] then t1 = math.min(t1, pos + hits[k + 1][1] - 0.001) end  -- ... finie avant la suivante
+      local p0 = R.MIDI_GetPPQPosFromProjTime(take, t0)
+      local p1 = math.max(R.MIDI_GetPPQPosFromProjTime(take, math.max(t1, t0 + 0.005)), p0 + 1)
+      R.MIDI_InsertNote(take, false, false, p0, p1, MIDI_CHAN, j.midi_note, h[2], true)
+      n = n + 1
+    end
+  end
+  R.MIDI_Sort(take)
+  R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " MIDI", true)
+  R.PreventUIRefresh(-1)
+  R.TrackList_AdjustWindows(false)
+  R.Undo_EndBlock2(0, "DeBleed : piste MIDI de " .. j.tname, -1)
+  R.UpdateArrange()
+  j.nmidi = n
+end
+
 -- Mode overheads : la piste devient un dossier, chaque élément va dans une piste enfant
 local OH_PARTS = {
   { name = "Kick",     targets = { "kick" } },
@@ -1575,7 +1693,10 @@ local function fail_job(j, err)
 end
 
 local function remove_inputs()
-  for _, j in ipairs(jobs) do if j.input then os.remove(j.input) end end
+  for _, j in ipairs(jobs) do
+    if j.input then os.remove(j.input) end
+    if j.midi_file then os.remove(j.midi_file) end
+  end
 end
 
 local function finish()
@@ -1607,9 +1728,15 @@ local function finish()
         j.tname, j.tname, j.nhits)
     end
   end
+  for _, j in ipairs(tasks) do
+    if j.nmidi then
+      gated[#gated + 1] = ("- %s : piste « %s - MIDI », %d notes %s (canal 10)"):format(
+        j.tname, j.tname, j.nmidi, note_label(j.midi_note))
+    end
+  end
   if #gated > 0 then
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "Porte / spike guidés par l'IA :"
+    lines[#lines + 1] = "Porte, spike et MIDI guidés par l'IA :"
     for _, gtxt in ipairs(gated) do lines[#lines + 1] = gtxt end
   end
   if #clipped > 0 then
@@ -1639,10 +1766,16 @@ local function handle_results(st)
       local d, f = st["done_" .. i], st["fail_" .. i]
       if d then
         j.closed = true
-        local lag, _, clip, openp, nh, dep = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)|?(%-?%d*)$")
+        local lag, _, clip, openp, nh, dep = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)|?(%-?%d*)")
         j.open_pct, j.nhits, j.depth = tonumber(openp), tonumber(nh), tonumber(dep)
         local importer = (mode == "overheads") and import_oh or ((j.render == "spike") and import_spike or import_mic)
         local ok, err = pcall(importer, j)
+        if ok and j.midi_file then
+          local okm, errm = pcall(import_midi, j)
+          if not okm then
+            failures[#failures + 1] = j.tname .. " (piste MIDI) : " .. (tostring(errm):gsub("^.-:%d+: ", ""))
+          end
+        end
         if ok then
           done_count = done_count + 1
           lag = tonumber(lag) or 0
@@ -1867,6 +2000,10 @@ local function prepare_job(it, psub, out_dir, reserved)
     else
       it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp .. rtag) } }
     end
+    if it.midi_note then
+      it.midi_file = join(WORK, ("midi_%03d.txt"):format(#jobs + 1))
+      it.label = it.label .. " + MIDI"
+    end
   end
   jobs[#jobs + 1] = it
 end
@@ -1888,7 +2025,7 @@ end
 local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
   local st = { quality = QUALITIES[q0] and q0 or "normal" }
-  local W, ROW_H, TOP = 744, 32, 108
+  local W, ROW_H, TOP = with_rows and 932 or 744, 32, 108
   local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 200
   local mx, my = R.GetMousePosition()
   gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
@@ -1948,10 +2085,11 @@ local function settings_dialog(list, with_rows, on_done)
     text(390, 22, QUAL_HINT[st.quality], 0.55, 0.55, 0.55)
 
     if with_rows then
-      text(16, 58, "DeBleed : l'élément isolé par l'IA     Hybride : graves IA + aigus d'origine sur les coups", 0.6, 0.6, 0.6)
-      text(16, 78, "Porte : le son d'origine ouvert par l'IA (queues conservées)     Spike : piste de déclenchement (sidechain 3/4)", 0.6, 0.6, 0.6)
+      text(16, 58, "DeBleed : l'élément isolé par l'IA     Hybride : graves IA + aigus d'origine sur les coups     Porte : le son d'origine ouvert par l'IA", 0.6, 0.6, 0.6)
+      text(16, 78, "Spike : piste de déclenchement (sidechain 3/4)     MIDI : en plus, une piste MIDI avec une note par coup (vélocité = force du coup)", 0.6, 0.6, 0.6)
       local y = TOP
       text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu", 0.7, 0.7, 0.7)
+      text(736, y, "MIDI", 0.7, 0.7, 0.7); text(798, y, "Note", 0.7, 0.7, 0.7)
       y = y + 26
       for _, it in ipairs(list) do
         text(16, y + 7, fit(it.tname ~= "" and it.tname or it.takename, 220))
@@ -1965,6 +2103,9 @@ local function settings_dialog(list, with_rows, on_done)
             if key ~= it.sel_elem and key ~= "-" and not it.render_set then
               it.sel_render = DEFAULT_RENDER[key] or "ia"
             end
+            if key ~= it.sel_elem and key ~= "-" then
+              it.sel_note = default_note(key, it.tname ~= "" and it.tname or it.takename)
+            end
             it.sel_elem = key
           end
           prev_down = true
@@ -1974,6 +2115,22 @@ local function settings_dialog(list, with_rows, on_done)
           if button(396 + (k - 1) * 84, y + 2, 80, 26, r.txt, (not off) and it.sel_render == r.key, off) then
             it.sel_render, it.render_set = r.key, true
           end
+        end
+        if button(736, y + 2, 56, 26, "MIDI", (not off) and it.sel_midi, off) then it.sel_midi = not it.sel_midi end
+        if button(798, y + 2, 120, 26, fit(note_label(it.sel_note), 112), false, off or not it.sel_midi) then
+          local items = {}
+          for k, g in ipairs(GM_NOTES) do items[k] = ((g[1] == it.sel_note) and "!" or "") .. g[1] .. " " .. g[2] end
+          items[#items + 1] = (GM_NAME[it.sel_note] and "" or "!") .. "Autre note..."
+          gfx.x, gfx.y = 798, y + 28
+          local choice = gfx.showmenu(table.concat(items, "|"))
+          if choice and GM_NOTES[choice] then
+            it.sel_note = GM_NOTES[choice][1]
+          elseif choice == #GM_NOTES + 1 then
+            local okn, v = R.GetUserInputs("grindvince_DeBleed : note MIDI", 1, "Numéro de note (0 à 127) :", tostring(it.sel_note))
+            local nv = okn and tonumber(v)
+            if nv then it.sel_note = math.max(0, math.min(127, math.floor(nv + 0.5))) end
+          end
+          prev_down = true
         end
         y = y + ROW_H
       end
@@ -2073,6 +2230,9 @@ function M.run(m)
     it.sel_elem = key or "-"
     it.sel_render = stored_render(it.track) or (key and DEFAULT_RENDER[key]) or "ia"
     it.render_set = stored_render(it.track) ~= nil
+    local m_on, m_note = stored_midi(it.track)
+    it.sel_midi = m_on == true
+    it.sel_note = m_note or default_note(key, it.tname ~= "" and it.tname or it.takename)
   end
   settings_dialog(list, true, function(ok)
     if not ok then return end
@@ -2082,7 +2242,9 @@ function M.run(m)
       R.GetSetMediaTrackInfo_String(it.track, TRACK_KEY, key and ELEMENTS[key].disp or "-", true)
       if key then
         R.GetSetMediaTrackInfo_String(it.track, RENDER_KEY, it.sel_render, true)
+        R.GetSetMediaTrackInfo_String(it.track, MIDI_KEY, (it.sel_midi and "1:" or "0:") .. it.sel_note, true)
         it.elem, it.elem_key, it.render = ELEMENTS[key], key, it.sel_render
+        it.midi_note = it.sel_midi and it.sel_note or nil
         prepare_job(it, psub, out_dir, reserved)
       end
     end

@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.6
+-- @version 4.7
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.7 : option MIDI par piste (combinable avec tous les rendus) : piste « <piste> - MIDI » avec une note
+--          par coup, détectée sur l'élément isolé (même détecteur que le Spike), vélocité = force du coup,
+--          canal 10. Note General MIDI proposée selon l'élément (kick 36, caisse claire 38, toms 48/45/43/41
+--          d'après le nom de la piste, charley 42, ride 51, crash 49), modifiable dans un menu, mémorisée
 --   v4.6 : porte plus serrée (Porte et Hybride) : elle ne garde que le signal utile. Elle se ferme aussi dès
 --          que la queue est couverte par la repisse présente sur le micro à ce moment-là (réglage mask_db),
 --          et plus seulement quand elle passe sous le résidu de l'IA ; hold et release raccourcis
@@ -42,6 +46,7 @@
 --   piste : DeBleed (l'élément isolé par l'IA), Hybride (graves de l'IA + aigus d'origine ouverts
 --   seulement sur les coups), Porte (le son d'origine, ouvert et fermé par l'IA, queues conservées)
 --   ou Spike (piste de déclenchement envoyée en sidechain sur les entrées 3/4).
+--   Option MIDI : en plus, une piste MIDI avec une note par coup (vélocité = force du coup).
 --
 --   « DeBleed overheads » : pour chaque item sélectionné (overheads, room...), crée sous la piste
 --   des pistes enfants Kick, Snare, Toms, Cymbales et Reste. La piste devient un dossier (ses effets
