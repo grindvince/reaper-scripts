@@ -799,7 +799,7 @@ def process_task(sep, t, i, tmp, st):
     render = t.get("render") or "ia"
     open_pct, nhits, depth, nmidi = -1, -1, 0, -1
     hits = None
-    if len(ys) == 1 and (render == "spike" or t.get("midi")):
+    if len(ys) == 1 and (t.get("spike") or t.get("midi")):
         # coups détectés sur l'élément isolé par l'IA (avant tout rendu) : servent au Spike et au MIDI ;
         # les autres fûts du même micro (grosse caisse, caisse claire, toms) servent contre la vibration par sympathie
         targets = set(t["outputs"][0]["targets"])
@@ -819,11 +819,7 @@ def process_task(sep, t, i, tmp, st):
         write_midi_hits(t["midi"], hits, sr)
         nmidi = len(hits)
         print("Piste %d : piste MIDI, %d notes" % (i, nmidi))
-    if render == "spike" and len(ys) == 1:
-        nhits = len(hits)
-        ys[0] = spike_track(hits, n, sr)[:, None]
-        print("Piste %d : piste spike, %d coups detectes" % (i, nhits))
-    elif render in ("hybride", "porte") and len(ys) == 1:
+    if render in ("hybride", "porte") and len(ys) == 1:
         fc = float(t.get("xover") or 1500)
         g, opened, depth = gate_gain(ys[0].mean(axis=1), sr, t.get("gate") or {}, x.mean(axis=1),
                                      fc if render == "hybride" else 0)
@@ -838,7 +834,13 @@ def process_task(sep, t, i, tmp, st):
               % (i, render, open_pct, depth))
     subtype = output_subtype(t)
     clipped = 0
-    outs = list(zip([o["output"] for o in t["outputs"]], ys))
+    if t.get("spike") and hits is not None:
+        # option Spike : une impulsion par coup, dans son propre fichier (piste « <nom> - Spike »)
+        nhits = len(hits)
+        clipped |= write_audio(t["spike"], spike_track(hits, n, sr), sr, subtype)
+        print("Piste %d : piste spike, %d coups detectes" % (i, nhits))
+    # rendu « none » : pas de nouvelle prise (seulement Spike et/ou MIDI)
+    outs = [] if render == "none" else list(zip([o["output"] for o in t["outputs"]], ys))
     if t.get("residual"):
         # Reste = original - somme des sorties : éléments + Reste redonnent exactement l'original
         total = ys[0].copy()
@@ -1230,15 +1232,18 @@ end
 
 local RENDER_KEY = "P_EXT:DeBleed_render" -- rendu mémorisé dans chaque piste du projet
 
--- Rendus du mode micro
+-- Rendus du mode micro (nouvelle prise sur l'item ; recliquer sur le rendu actif le désactive : pas de prise)
 --   ia      : l'élément isolé par l'IA seul
 --   hybride : graves/médiums de l'IA + aigus d'origine, ouverts seulement sur les coups
 --   porte   : le son d'origine sur tout le spectre, ouvert et fermé par l'élément isolé
---   spike   : une piste « Spike » sous la piste : une impulsion par coup (dynamique conservée),
---             envoyée sur les entrées 3/4 de la piste pour piloter une porte ou un déclencheur en sidechain
-local RENDERS = { { key = "ia", txt = "DeBleed" }, { key = "hybride", txt = "Hybride" },
-                  { key = "porte", txt = "Porte" }, { key = "spike", txt = "Spike" } }
-local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte", spike = "Spike" }
+--   none    : pas de nouvelle prise
+-- Options, indépendantes du rendu :
+--   Spike : une piste « Spike » sous la piste : une impulsion par coup (dynamique conservée),
+--           envoyée sur les entrées 3/4 de la piste pour piloter une porte ou un déclencheur en sidechain
+--   MIDI  : une piste « MIDI » sous la piste : une note par coup (voir plus bas)
+local RENDERS = { { key = "ia", txt = "DeBleed" }, { key = "hybride", txt = "Hybride" }, { key = "porte", txt = "Porte" } }
+local RENDER_TXT = { ia = "DeBleed", hybride = "Hybride", porte = "Porte", none = "sans rendu" }
+local SPIKE_KEY = "P_EXT:DeBleed_spike"  -- option Spike mémorisée dans chaque piste (« 1 » / « 0 »)
 local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
                          hihat = "ia", ride = "ia", crash = "ia", cymbals = "ia" }
 
@@ -1312,9 +1317,16 @@ local function stored_midi(track)
   return on == "1", math.max(0, math.min(127, tonumber(note)))
 end
 
+local function stored_spike(track)
+  local ok, v = R.GetSetMediaTrackInfo_String(track, SPIKE_KEY, "", false)
+  if ok and v == "1" then return true end
+  if ok and v == "0" then return false end
+  return nil
+end
+
 local function stored_render(track)
   local ok, v = R.GetSetMediaTrackInfo_String(track, RENDER_KEY, "", false)
-  if ok and RENDER_TXT[v] then return v end
+  if ok and (RENDER_TXT[v] or v == "spike") then return v end   -- « spike » : rendu des versions 4.3 à 4.13
   return nil
 end
 
@@ -1473,6 +1485,7 @@ local function job_json(tasks, overlap)
       '"xover": ' .. string.format("%g", (j.gate and j.gate.xover) or 1500),
       '"gate": ' .. gate_json(j.gate),
       '"midi": ' .. (j.midi_file and jstr(j.midi_file) or "null"),
+      '"spike": ' .. (j.spike_file and jstr(j.spike_file) or "null"),
     }, ", ") .. "}"
   end
   return "{" .. table.concat({
@@ -1656,7 +1669,7 @@ local function import_spike(j)
     R.SetMediaItemInfo_Value(it, "D_LENGTH", len)
   end
   local take = R.AddTakeToMediaItem(it)
-  R.SetMediaItemTake_Source(take, R.PCM_Source_CreateFromFile(j.outputs[1].output))
+  R.SetMediaItemTake_Source(take, R.PCM_Source_CreateFromFile(j.spike_file))
   R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " Spike", true)
   R.SetActiveTake(take)
   R.PreventUIRefresh(-1)
@@ -1869,7 +1882,7 @@ local function finish()
     lines[#lines + 1] = done_count .. " piste(s) séparée(s) : pistes Kick, Snare, Toms, Cymbales et Reste" ..
       " créées dans le dossier de chaque piste (item d'origine rendu muet)."
   else
-    lines[#lines + 1] = done_count .. " micro(s) traité(s) (nouvelle prise sur l'item, ou piste Spike)."
+    lines[#lines + 1] = done_count .. " micro(s) traité(s) (nouvelle prise sur l'item, pistes Spike et MIDI)."
   end
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
   local gated = {}
@@ -1929,12 +1942,18 @@ local function handle_results(st)
         j.closed = true
         local lag, _, clip, openp, nh, dep = d:match("^(%-?%d+)|(%d)|(%d)|?(%-?%d*)|?(%-?%d*)|?(%-?%d*)")
         j.open_pct, j.nhits, j.depth = tonumber(openp), tonumber(nh), tonumber(dep)
-        local importer = (mode == "overheads") and import_oh or ((j.render == "spike") and import_spike or import_mic)
-        local ok, err = pcall(importer, j)
-        if ok and j.midi_file then
-          local okm, errm = pcall(import_midi, j)
-          if not okm then
-            failures[#failures + 1] = j.tname .. " (piste MIDI) : " .. (tostring(errm):gsub("^.-:%d+: ", ""))
+        local ok, err = true, nil
+        if mode == "overheads" then
+          ok, err = pcall(import_oh, j)
+        elseif j.render ~= "none" then
+          ok, err = pcall(import_mic, j)                         -- nouvelle prise sur l'item
+        end
+        for _, opt in ipairs({ { j.spike_file, import_spike, "piste Spike" }, { j.midi_file, import_midi, "piste MIDI" } }) do
+          if ok and opt[1] then
+            local oko, erro = pcall(opt[2], j)
+            if not oko then
+              failures[#failures + 1] = j.tname .. " (" .. opt[3] .. ") : " .. (tostring(erro):gsub("^.-:%d+: ", ""))
+            end
           end
         end
         if ok then
@@ -2153,17 +2172,19 @@ local function prepare_job(it, psub, out_dir, reserved)
   else
     it.render  = it.render or "ia"
     it.gate    = GATE_PARAMS[it.elem_key]
-    it.label   = it.elem.disp .. " (" .. RENDER_TXT[it.render] .. ")"
+    local parts = {}
+    if it.render ~= "none" then parts[#parts + 1] = RENDER_TXT[it.render] end
+    if it.spike_on then parts[#parts + 1] = "Spike" end
+    if it.midi_note then parts[#parts + 1] = "MIDI" end
+    it.label   = it.elem.disp .. " (" .. table.concat(parts, " + ") .. ")"
     local rtag = (it.render ~= "ia") and (" " .. RENDER_TXT[it.render]) or ""
-    if it.render == "spike" then
-      it.outputs = { { targets = it.elem.targets,
-                       output = unique_path(join(out_dir, it.base_name .. " - " .. it.elem.disp .. " Spike"), ".wav", reserved) } }
-    else
-      it.outputs = { { targets = it.elem.targets, output = path(it.elem.disp .. rtag) } }
+    -- la sortie porte toujours les catégories de l'élément (la détection des coups en a besoin), même sans rendu
+    it.outputs = { { targets = it.elem.targets, output = (it.render ~= "none") and path(it.elem.disp .. rtag) or "" } }
+    if it.spike_on then
+      it.spike_file = unique_path(join(out_dir, it.base_name .. " - " .. it.elem.disp .. " Spike"), ".wav", reserved)
     end
     if it.midi_note then
       it.midi_file = join(WORK, ("midi_%03d.txt"):format(#jobs + 1))
-      it.label = it.label .. " + MIDI"
     end
   end
   jobs[#jobs + 1] = it
@@ -2246,14 +2267,19 @@ local function settings_dialog(list, with_rows, on_done)
     text(390, 22, QUAL_HINT[st.quality], 0.55, 0.55, 0.55)
 
     if with_rows then
-      text(16, 58, "DeBleed : l'élément isolé par l'IA     Hybride : graves IA + aigus d'origine sur les coups     Porte : le son d'origine ouvert par l'IA", 0.6, 0.6, 0.6)
-      text(16, 78, "Spike : piste de déclenchement (sidechain 3/4)     MIDI : en plus, une piste MIDI avec une note par coup (vélocité = force du coup)", 0.6, 0.6, 0.6)
+      text(16, 58, "Rendu (nouvelle prise) : DeBleed = l'élément isolé par l'IA, Hybride = graves IA + aigus d'origine, Porte = le son d'origine ouvert par l'IA ; recliquer = aucun", 0.6, 0.6, 0.6)
+      text(16, 78, "Options : Spike = piste de déclenchement (sidechain 3/4)     MIDI = piste MIDI, une note par coup (vélocité = force du coup)", 0.6, 0.6, 0.6)
       local y = TOP
       text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu", 0.7, 0.7, 0.7)
-      text(736, y, "MIDI", 0.7, 0.7, 0.7); text(798, y, "Note", 0.7, 0.7, 0.7)
+      text(660, y, "Spike", 0.7, 0.7, 0.7); text(726, y, "MIDI", 0.7, 0.7, 0.7); text(788, y, "Note", 0.7, 0.7, 0.7)
       y = y + 26
       for _, it in ipairs(list) do
-        text(16, y + 7, fit(it.tname ~= "" and it.tname or it.takename, 220))
+        local idle = it.sel_elem ~= "-" and it.sel_render == "none" and not it.sel_spike and not it.sel_midi
+        if idle then   -- ni rendu ni option : la piste sera ignorée
+          text(16, y + 7, fit(it.tname ~= "" and it.tname or it.takename, 220), 0.45, 0.45, 0.45)
+        else
+          text(16, y + 7, fit(it.tname ~= "" and it.tname or it.takename, 220))
+        end
         if button(246, y + 2, 136, 26, elem_label(it.sel_elem), false) then
           local items = {}
           for k, key in ipairs(ELEM_MENU) do items[k] = ((key == it.sel_elem) and "!" or "") .. elem_label(key) end
@@ -2274,15 +2300,18 @@ local function settings_dialog(list, with_rows, on_done)
         local off = (it.sel_elem == "-")
         for k, r in ipairs(RENDERS) do
           if button(396 + (k - 1) * 84, y + 2, 80, 26, r.txt, (not off) and it.sel_render == r.key, off) then
-            it.sel_render, it.render_set = r.key, true
+            -- recliquer sur le rendu actif le désactive (pas de nouvelle prise)
+            it.sel_render = (it.sel_render == r.key) and "none" or r.key
+            it.render_set = true
           end
         end
-        if button(736, y + 2, 56, 26, "MIDI", (not off) and it.sel_midi, off) then it.sel_midi = not it.sel_midi end
-        if button(798, y + 2, 120, 26, fit(note_label(it.sel_note), 112), false, off or not it.sel_midi) then
+        if button(660, y + 2, 60, 26, "Spike", (not off) and it.sel_spike, off) then it.sel_spike = not it.sel_spike end
+        if button(726, y + 2, 56, 26, "MIDI", (not off) and it.sel_midi, off) then it.sel_midi = not it.sel_midi end
+        if button(788, y + 2, 124, 26, fit(note_label(it.sel_note), 116), false, off or not it.sel_midi) then
           local items = {}
           for k, g in ipairs(GM_NOTES) do items[k] = ((g[1] == it.sel_note) and "!" or "") .. g[1] .. " " .. g[2] end
           items[#items + 1] = (GM_NAME[it.sel_note] and "" or "!") .. "Autre note..."
-          gfx.x, gfx.y = 798, y + 28
+          gfx.x, gfx.y = 788, y + 28
           local choice = gfx.showmenu(table.concat(items, "|"))
           if choice and GM_NOTES[choice] then
             it.sel_note = GM_NOTES[choice][1]
@@ -2389,8 +2418,14 @@ function M.run(m)
     elseif stored then key = guess_element(stored)
     else key = guess_element(it.tname) or guess_element(it.takename) end
     it.sel_elem = key or "-"
-    it.sel_render = stored_render(it.track) or (key and DEFAULT_RENDER[key]) or "ia"
-    it.render_set = stored_render(it.track) ~= nil
+    local r0 = stored_render(it.track)
+    if r0 == "spike" then   -- ancien rendu Spike : sans rendu + option Spike
+      it.sel_render, it.sel_spike = "none", true
+    else
+      it.sel_render = r0 or (key and DEFAULT_RENDER[key]) or "ia"
+      it.sel_spike = stored_spike(it.track) == true
+    end
+    it.render_set = r0 ~= nil
     local m_on, m_note = stored_midi(it.track)
     it.sel_midi = m_on == true
     it.sel_note = m_note or default_note(key, it.tname ~= "" and it.tname or it.takename)
@@ -2403,11 +2438,19 @@ function M.run(m)
       R.GetSetMediaTrackInfo_String(it.track, TRACK_KEY, key and ELEMENTS[key].disp or "-", true)
       if key then
         R.GetSetMediaTrackInfo_String(it.track, RENDER_KEY, it.sel_render, true)
+        R.GetSetMediaTrackInfo_String(it.track, SPIKE_KEY, it.sel_spike and "1" or "0", true)
         R.GetSetMediaTrackInfo_String(it.track, MIDI_KEY, (it.sel_midi and "1:" or "0:") .. it.sel_note, true)
-        it.elem, it.elem_key, it.render = ELEMENTS[key], key, it.sel_render
-        it.midi_note = it.sel_midi and it.sel_note or nil
-        prepare_job(it, psub, out_dir, reserved)
+        if it.sel_render ~= "none" or it.sel_spike or it.sel_midi then   -- sinon : rien à faire pour cette piste
+          it.elem, it.elem_key, it.render = ELEMENTS[key], key, it.sel_render
+          it.spike_on = it.sel_spike
+          it.midi_note = it.sel_midi and it.sel_note or nil
+          prepare_job(it, psub, out_dir, reserved)
+        end
       end
+    end
+    if #jobs == 0 then
+      msg("Rien à traiter : choisis un rendu, Spike ou MIDI pour au moins une piste.")
+      return
     end
     start_processing()
   end)
