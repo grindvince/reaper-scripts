@@ -617,7 +617,7 @@ def detect_hits(key, sr, p, others=None):
     global LAST_INFO
     LAST_INFO = ""
     conf_hz = float(p.get("spike_conf_hz", 0) or 0)
-    jumps, thr, near_thr, lvl_floor = None, 0.0, 0.0, 0.0
+    jumps, thr, near_thr, lvl_floor, by_band = None, 0.0, 0.0, 0.0, False
     if conf_hz > 0 and cands:
         base = float(p.get("spike_conf_db", 4))
         sos_h = butter(2, min(conf_hz, 0.45 * sr) / (sr / 2.0), btype="high", output="sos")
@@ -656,7 +656,7 @@ def detect_hits(key, sr, p, others=None):
             jumps, thr = jh, min(max(base, sh[0] + 0.35 * (sh[1] - sh[0])), 12.0)
             LAST_INFO = "attaque par les aigus, seuil %.1f dB" % thr
         elif sl is not None:
-            jumps, thr = jl, min(max(base, sl[0] + 0.35 * (sl[1] - sl[0])), 15.0)
+            jumps, thr, by_band = jl, min(max(base, sl[0] + 0.35 * (sl[1] - sl[0])), 15.0), True
             # indice moins précis : on écarte aussi ce qui est à plus de 15 dB sous les coups forts (le timbre
             # qui frise sous un autre élément ressemble à une ghost note)
             lvl_floor = float(np.percentile([pk for _, pk in cands], 90)) * 10.0 ** (-15.0 / 20.0)
@@ -684,10 +684,12 @@ def detect_hits(key, sr, p, others=None):
         lim = float(np.percentile([pk for _, pk in hits], 90)) * 10.0 ** (-floor_db / 20.0)
         hits = [(o, pk) for o, pk in hits if pk >= lim]
     weak_db = float(p.get("spike_weak_db", 0) or 0)
-    if others is not None and len(others) and weak_db > 0 and len(hits) >= 4:
+    if by_band and others is not None and len(others) and weak_db > 0 and len(hits) >= 4:
         # vibration par sympathie (timbre de la caisse claire qui frise quand la grosse caisse ou un tom frappe) :
         # un coup faible (plus de « spike_weak_db » sous les coups forts) qui tombe avec un coup d'un autre fût
-        # du même micro (à 12 ms près) n'est pas un coup de l'élément
+        # du même micro (à 12 ms près) n'est pas un coup de l'élément. Seulement avec l'indice « bande » (caisse
+        # dessous) : avec les aigus, l'attaque de la baguette suffit, et l'IA laisse parfois un peu de l'attaque
+        # de la caisse dans la piste des autres fûts (un vrai coup faible serait alors écarté)
         lim = float(np.percentile([pk for _, pk in hits], 90)) * 10.0 ** (-weak_db / 20.0)
         oth = np.sort(np.asarray(others, dtype=np.int64))
         tol = int(0.012 * sr)
@@ -1265,8 +1267,9 @@ local DEFAULT_RENDER = { kick = "hybride", snare = "hybride", toms = "hybride",
 --   spike_conf_hz / spike_conf_db : rendus Spike et MIDI, confirmation de l'attaque par le saut d'énergie des
 --                aigus (au-dessus de X Hz), ou de la bande si les aigus ne suffisent pas ; seuil adapté à chaque
 --                piste, au moins Y dB : élimine les faux coups dans les queues (0 = désactivée)
---   spike_weak_db : rendus Spike et MIDI, un coup à plus de X dB sous les coups forts qui tombe avec un coup
---                d'un autre fût du même micro est ignoré (timbre qui frise sur la grosse caisse ; 0 = désactivé)
+--   spike_weak_db : rendus Spike et MIDI, avec l'indice « bande » (caisse claire dessous) : un coup à plus de
+--                X dB sous les coups forts qui tombe avec un coup d'un autre fût du même micro est ignoré
+--                (timbre qui frise sur la grosse caisse ; 0 = désactivé)
 --   spike_floor_db : rendus Spike et MIDI, coups ignorés à plus de X dB sous les coups forts (toms : le tom
 --                voisin, que l'IA range avec les toms, arrive par la repisse ; 0 = désactivé)
 local GATE_PARAMS = {

@@ -1,8 +1,11 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.14
+-- @version 4.15
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.15 : Spike et MIDI : le filtre contre le timbre qui frise par sympathie ne s'applique plus qu'à la
+--           caisse claire dessous ; sur la caisse claire dessus, il écartait un vrai coup faible (l'IA laisse
+--           parfois un peu de l'attaque de la caisse dans la piste de la grosse caisse ou des toms)
 --   v4.14 : Spike devient une option, comme MIDI : le rendu (nouvelle prise) se choisit entre DeBleed, Hybride
 --           et Porte, recliquer sur le rendu actif le désactive ; Spike et MIDI s'ajoutent à n'importe quel
 --           rendu ou s'utilisent seuls. Une piste sans rendu ni option est ignorée. Les pistes réglées en
