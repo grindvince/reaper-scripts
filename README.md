@@ -99,3 +99,19 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 - **Taille FFT** : 4096 par défaut ; 8192 sépare un peu mieux mais adoucit les attaques.
 
 **Limites** : la réverb ou le delay stéréo du solo part dans la rythmique ; une rythmique centrée, ou un solo doublé gauche/droite, sont mal classés. Latence égale à la taille FFT (93 ms à 44,1 kHz en 4096), compensée par REAPER.
+
+### Takes / grindvince_Take active en couleur (prise active bien visible)
+
+Dans les items qui contiennent plusieurs prises, la **prise active** prend la couleur de la piste et toutes les autres passent en **gris** : on voit d'un coup d'œil ce qui sera joué. Tout se met à jour en direct : changement de prise active, nouvelle passe d'enregistrement, split, couleur de piste modifiée, changement d'onglet de projet. Si la piste n'a pas de couleur, la prise active garde la sienne.
+
+Le paquet installe trois actions :
+
+- **grindvince_Take active en couleur** : le script lui-même, qui tourne en arrière-plan. L'action marche comme un interrupteur pour la session en cours : relancée, elle l'arrête. Sur un bouton de barre d'outils, le bouton s'allume quand le script tourne.
+- **grindvince_Take active en couleur - Installer** : lance le script tout de suite et à chaque démarrage de REAPER. L'action ajoute quelques lignes, entre deux repères, à la fin de `Scripts/__startup.lua` (dossier de ressources de REAPER) ; le reste du fichier n'est pas touché.
+- **grindvince_Take active en couleur - Desinstaller** : arrête le script, retire le démarrage automatique et rend à chaque prise sa couleur d'origine dans tous les projets ouverts (annulable avec Ctrl+Z). Pour un autre projet : l'ouvrir et relancer l'action. Les fichiers se suppriment ensuite avec ReaPack (**Browse packages** → clic droit → **Uninstall**).
+
+La couleur d'origine de chaque prise est gardée dans le projet : rien n'est perdu, elle revient quand la prise redevient active ou quand l'item n'a plus qu'une prise. La première fois qu'un projet est ouvert avec le script actif, REAPER le considère comme modifié (les couleurs ont changé) et propose de l'enregistrer.
+
+Réglages en tête du script : `GREY_RGB` (gris des prises inactives) et `ACTIVE_MODE` (`"track"` : couleur de la piste ; `"original"` : la prise active garde sa propre couleur).
+
+Pas d'extension requise.
