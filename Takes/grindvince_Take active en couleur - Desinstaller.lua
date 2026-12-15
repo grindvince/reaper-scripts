@@ -9,6 +9,8 @@ local TITLE        = "grindvince_Take active en couleur"
 local SECTION      = "ActiveTakeColor"
 local KEY_ORIG     = "P_EXT:ATC_orig"
 local KEY_APPLIED  = "P_EXT:ATC_applied"
+local KEY_IORIG    = "P_EXT:ATC_item_orig"     -- items grisés à cause d'une prise vide (v1.1)
+local KEY_IAPPLIED = "P_EXT:ATC_item_applied"
 local MARK_START   = "-- >>> grindvince_Take active en couleur"
 local MARK_END     = "-- <<< grindvince_Take active en couleur <<<"
 local LEGACY_START = "-- >>> ActiveTake_Couleur_InactiveGris"
@@ -52,44 +54,55 @@ local function remove_legacy_files()
 end
 
 local function restore_project(proj)
-  local n = 0
+  local n_takes, n_items, started = 0, 0, false
+  local function begin()
+    if not started then reaper.Undo_BeginBlock2(proj); started = true end
+  end
   for i = 0, reaper.CountMediaItems(proj) - 1 do
     local item = reaper.GetMediaItem(proj, i)
+    local ok, v = reaper.GetSetMediaItemInfo_String(item, KEY_IORIG, "", false)
+    if ok and v ~= "" then
+      begin()
+      reaper.SetMediaItemInfo_Value(item, "I_CUSTOMCOLOR", tonumber(v))
+      reaper.GetSetMediaItemInfo_String(item, KEY_IORIG, "", true)
+      reaper.GetSetMediaItemInfo_String(item, KEY_IAPPLIED, "", true)
+      n_items = n_items + 1
+    end
     for t = 0, reaper.CountTakes(item) - 1 do
       local take = reaper.GetTake(item, t)
       if take then
-        local ok, v = reaper.GetSetMediaItemTakeInfo_String(take, KEY_ORIG, "", false)
+        ok, v = reaper.GetSetMediaItemTakeInfo_String(take, KEY_ORIG, "", false)
         if ok and v ~= "" then
-          if n == 0 then reaper.Undo_BeginBlock2(proj) end
+          begin()
           reaper.SetMediaItemTakeInfo_Value(take, "I_CUSTOMCOLOR", tonumber(v))
           reaper.GetSetMediaItemTakeInfo_String(take, KEY_ORIG, "", true)
           reaper.GetSetMediaItemTakeInfo_String(take, KEY_APPLIED, "", true)
-          n = n + 1
+          n_takes = n_takes + 1
         end
       end
     end
   end
-  if n > 0 then reaper.Undo_EndBlock2(proj, "Couleurs d'origine des prises restaurées", -1) end
-  return n
+  if started then reaper.Undo_EndBlock2(proj, "Couleurs d'origine des prises restaurées", -1) end
+  return n_takes, n_items
 end
 
 local function uninstall()
   local removed = remove_autostart()
   remove_legacy_files()
-  local takes, projects, i = 0, 0, 0
+  local takes, items, projects, i = 0, 0, 0, 0
   reaper.PreventUIRefresh(1)
   while true do
     local proj = reaper.EnumProjects(i)
     if not proj then break end
-    local n = restore_project(proj)
-    if n > 0 then takes = takes + n; projects = projects + 1 end
+    local nt, ni = restore_project(proj)
+    if nt + ni > 0 then takes = takes + nt; items = items + ni; projects = projects + 1 end
     i = i + 1
   end
   reaper.PreventUIRefresh(-1)
   reaper.UpdateArrange()
   reaper.MB(
     "Script arrêté. " .. (removed and "Démarrage automatique retiré." or "Démarrage automatique : déjà retiré.") .. "\n"
-    .. takes .. " prise(s) remise(s) à leur couleur d'origine dans " .. projects .. " projet(s) ouvert(s).\n\n"
+    .. takes .. " prise(s) et " .. items .. " item(s) remis à leur couleur d'origine dans " .. projects .. " projet(s) ouvert(s).\n\n"
     .. "Pense à enregistrer. Pour un autre projet : ouvre-le et relance cette action.\n"
     .. "Pour réactiver : action « " .. TITLE .. " - Installer ».",
     TITLE, 0)

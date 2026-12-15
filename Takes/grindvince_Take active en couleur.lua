@@ -1,8 +1,11 @@
 -- @description grindvince_Take active en couleur : prise active à la couleur de la piste, autres prises en gris
--- @version 1.0
+-- @version 1.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.1 : les prises vides passent aussi en gris (une prise vide n'a pas de couleur propre et affiche celle
+--          de l'item : l'item prend le gris tant qu'il contient une prise vide ; sa couleur d'origine est
+--          gardée et rendue, aussi par « Desinstaller »)
 --   v1.0 : première version : dans les items à plusieurs prises, la prise active prend la couleur de la
 --          piste et les autres passent en gris, mis à jour en direct (script d'arrière-plan, bouton
 --          marche/arrêt) ; actions « Installer » (démarrage automatique avec REAPER) et « Desinstaller »
@@ -38,6 +41,9 @@ local RESCAN_SEC  = 2               -- vérification de sécurité périodique (
 local SECTION     = "ActiveTakeColor"
 local KEY_ORIG    = "P_EXT:ATC_orig"     -- couleur d'origine de la prise
 local KEY_APPLIED = "P_EXT:ATC_applied"  -- dernière couleur posée par le script
+-- Mêmes données pour l'item : une prise vide n'a pas de couleur propre, elle affiche celle de l'item
+local KEY_IORIG    = "P_EXT:ATC_item_orig"
+local KEY_IAPPLIED = "P_EXT:ATC_item_applied"
 local GREY = reaper.ColorToNative(GREY_RGB[1], GREY_RGB[2], GREY_RGB[3]) | 0x1000000
 
 local function get_ext(take, key)
@@ -58,12 +64,46 @@ local function set_color(take, c)
   reaper.SetMediaItemTakeInfo_Value(take, "I_CUSTOMCOLOR", c)
 end
 
-local function active_color(item, orig)
+local function get_iext(item, key)
+  local ok, v = reaper.GetSetMediaItemInfo_String(item, key, "", false)
+  if ok and v ~= "" then return tonumber(v) end
+  return nil
+end
+
+local function set_iext(item, key, value)
+  reaper.GetSetMediaItemInfo_String(item, key, value and string.format("%d", value) or "", true)
+end
+
+local function get_icolor(item)
+  return math.floor(reaper.GetMediaItemInfo_Value(item, "I_CUSTOMCOLOR"))
+end
+
+local function set_icolor(item, c)
+  reaper.SetMediaItemInfo_Value(item, "I_CUSTOMCOLOR", c)
+end
+
+-- Couleur de la prise active. Une prise sans couleur propre (0) affiche celle de l'item :
+-- on la remplace par la couleur d'origine de l'item, pour qu'elle ne devienne pas grise avec lui.
+local function active_color(item, orig, iorig)
   if ACTIVE_MODE == "track" then
     local tc = reaper.GetTrackColor(reaper.GetMediaItem_Track(item))
     if tc ~= 0 then return tc end
   end
-  return orig
+  if orig ~= 0 then return orig end
+  return iorig
+end
+
+-- Item redevenu normal : on lui rend sa couleur d'origine et on efface la mémoire
+local function restore_item(item)
+  local iorig = get_iext(item, KEY_IORIG)
+  if iorig == nil then return false end
+  local changed = false
+  local icur, iapplied = get_icolor(item), get_iext(item, KEY_IAPPLIED)
+  if iapplied ~= nil and icur ~= iapplied then iorig = icur end -- recolorié à la main entre-temps
+  if icur ~= iorig then set_icolor(item, iorig); changed = true end
+  set_iext(item, KEY_IORIG, nil)
+  set_iext(item, KEY_IAPPLIED, nil)
+  return changed
 end
 
 local function process(proj)
@@ -74,9 +114,20 @@ local function process(proj)
 
     if n > 1 then
       local active = reaper.GetActiveTake(item)
+
+      -- Couleur d'origine de l'item (sans l'enregistrer encore)
+      local icur     = get_icolor(item)
+      local iorig    = get_iext(item, KEY_IORIG)
+      local iapplied = get_iext(item, KEY_IAPPLIED)
+      local iorig_new = (iorig == nil or (iapplied ~= nil and icur ~= iapplied))
+      if iorig_new then iorig = icur end
+
+      local has_empty, active_want = false, nil
       for t = 0, n - 1 do
         local take = reaper.GetTake(item, t)
-        if take then
+        if not take then
+          has_empty = true -- prise vide
+        else
           local cur     = get_color(take)
           local orig    = get_ext(take, KEY_ORIG)
           local applied = get_ext(take, KEY_APPLIED)
@@ -89,16 +140,32 @@ local function process(proj)
           end
 
           local want
-          if take == active then want = active_color(item, orig) else want = GREY end
+          if take == active then
+            want = active_color(item, orig, iorig)
+            active_want = want
+          else
+            want = GREY
+          end
 
           if cur ~= want then set_color(take, want); changed = true end
           if applied ~= want then set_ext(take, KEY_APPLIED, want) end
         end
       end
 
-    elseif n == 1 then
-      -- Item redevenu mono-prise (crop, explode, prises supprimées) : on rend sa couleur
-      local take = reaper.GetTake(item, 0)
+      -- Prises vides : l'item passe en gris, sauf si la prise active n'a aucune couleur
+      -- à afficher (elle hériterait du gris de l'item)
+      if has_empty and (active == nil or active_want ~= 0) then
+        if iorig_new then set_iext(item, KEY_IORIG, iorig) end
+        if icur ~= GREY then set_icolor(item, GREY); changed = true end
+        if iapplied ~= GREY then set_iext(item, KEY_IAPPLIED, GREY) end
+      elseif restore_item(item) then
+        changed = true
+      end
+
+    else
+      -- Item redevenu mono-prise (crop, explode, prises supprimées) : on rend les couleurs
+      if restore_item(item) then changed = true end
+      local take = (n == 1) and reaper.GetTake(item, 0) or nil
       if take then
         local orig = get_ext(take, KEY_ORIG)
         if orig then
