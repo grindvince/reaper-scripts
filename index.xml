@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="83b95416a098b5ba56199e54c672f9f6eab8d7ef">
+<index version="1" name="grindvince" commit="66f2cb20b912b9f78c58ee27aecdb202f6ce21e1">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -637,6 +637,18 @@ marche/arrêt) ; actions « Installer » (démarrage automatique avec REAPER) et
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/83b95416a098b5ba56199e54c672f9f6eab8d7ef/Takes/grindvince_Take%20active%20en%20couleur.lua</source>
         <source file="grindvince_Take active en couleur - Installer.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/83b95416a098b5ba56199e54c672f9f6eab8d7ef/Takes/grindvince_Take%20active%20en%20couleur%20-%20Installer.lua</source>
         <source file="grindvince_Take active en couleur - Desinstaller.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/83b95416a098b5ba56199e54c672f9f6eab8d7ef/Takes/grindvince_Take%20active%20en%20couleur%20-%20Desinstaller.lua</source>
+      </version>
+      <version name="1.1" author="Vincent (grindvince)" time="2026-12-15T05:38:35Z">
+        <changelog><![CDATA[v1.1 : les prises vides passent aussi en gris (une prise vide n'a pas de couleur propre et affiche celle
+de l'item : l'item prend le gris tant qu'il contient une prise vide ; sa couleur d'origine est
+gardée et rendue, aussi par « Desinstaller »)
+v1.0 : première version : dans les items à plusieurs prises, la prise active prend la couleur de la
+piste et les autres passent en gris, mis à jour en direct (script d'arrière-plan, bouton
+marche/arrêt) ; actions « Installer » (démarrage automatique avec REAPER) et « Desinstaller »
+(arrêt, démarrage automatique retiré, couleurs d'origine rendues)]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/66f2cb20b912b9f78c58ee27aecdb202f6ce21e1/Takes/grindvince_Take%20active%20en%20couleur.lua</source>
+        <source file="grindvince_Take active en couleur - Installer.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/66f2cb20b912b9f78c58ee27aecdb202f6ce21e1/Takes/grindvince_Take%20active%20en%20couleur%20-%20Installer.lua</source>
+        <source file="grindvince_Take active en couleur - Desinstaller.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/66f2cb20b912b9f78c58ee27aecdb202f6ce21e1/Takes/grindvince_Take%20active%20en%20couleur%20-%20Desinstaller.lua</source>
       </version>
     </reapack>
   </category>
