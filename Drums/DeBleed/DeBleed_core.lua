@@ -462,6 +462,19 @@ def register_model5(sep):
     sep.list_supported_model_files = patched
 
 
+class ConsoleStatus:
+    """Progression affichée dans la fenêtre d'installation (à la place du fichier d'état de REAPER)."""
+    def __init__(self):
+        self.last = -10
+
+    def set(self, **kw):
+        p = kw.get("progress")
+        if kw.get("stage") == "Téléchargement" and isinstance(p, int) and p >= self.last + 10:
+            self.last = p - p % 10
+            print("  %d %%  (reste environ %s)" % (p, kw.get("eta", "?")))
+            sys.stdout.flush()
+
+
 def prefetch(base):
     models = os.path.join(base, "models")
     tmp = os.path.join(base, "tmp")
@@ -483,6 +496,13 @@ def prefetch(base):
             traceback.print_exc()
     else:
         raise RuntimeError("Aucun modele DrumSep disponible : %s" % last)
+    # modèle par défaut DrumSep 5 stems : téléchargé dès l'installation (sinon au premier usage)
+    try:
+        print("Modele DrumSep 5 stems (438 Mo)...")
+        ensure_model5(models, ConsoleStatus())
+        print("Modele DrumSep 5 stems : OK")
+    except Exception as e:
+        print("Modele DrumSep 5 stems non telecharge (il le sera au premier usage) :", e)
     try:
         import torch
         print("PyTorch", torch.__version__, "- GPU CUDA :", torch.cuda.is_available())
@@ -1267,15 +1287,15 @@ local function choose_backend(gpu_name)
   if not IS_WIN then return "cpu" end -- macOS : accélération Apple automatique, pas de choix à faire
   if gpu_name then
     local r = msg("Carte graphique NVIDIA détectée : " .. gpu_name .. "\n\n" ..
-      "Oui : version GPU (recommandé : beaucoup plus rapide, environ 4 à 5 Go)\n" ..
-      "Non : version processeur / CPU (environ 1,5 Go)\n" ..
+      "Oui : version GPU (recommandé : beaucoup plus rapide, environ 4,5 à 5,5 Go)\n" ..
+      "Non : version processeur / CPU (environ 2 Go)\n" ..
       "Annuler : ne rien installer", 3)
     if r == 6 then return "gpu" elseif r == 7 then return "cpu" end
     return nil
   end
   local r = msg("Aucune carte graphique NVIDIA détectée sur ce PC.\n\n" ..
-    "Oui : version processeur / CPU (recommandé, environ 1,5 Go)\n" ..
-    "Non : version GPU NVIDIA quand même (pour une carte installée plus tard, environ 4 à 5 Go ;\n" ..
+    "Oui : version processeur / CPU (recommandé, environ 2 Go)\n" ..
+    "Non : version GPU NVIDIA quand même (pour une carte installée plus tard, environ 4,5 à 5,5 Go ;\n" ..
     "        en attendant, elle fonctionnera sur le processeur)\n" ..
     "Annuler : ne rien installer", 3)
   if r == 6 then return "cpu" elseif r == 7 then return "gpu_forced" end
@@ -2069,7 +2089,7 @@ end
 local jobs, tasks = {}, {}
 local mode = "mic"
 local phase, cur, overlap = "export", 0, 4
-local model_choice = "6"   -- "6" : DrumSep 6 pistes (aufr33 + jarredou), "5" : DrumSep 5 pistes (jarredou)
+local model_choice = "5"   -- "5" : DrumSep 5 stems (jarredou, par défaut), "6" : DrumSep 6 stems (aufr33 & jarredou)
 local engine_pid, t_launch, last_poll = nil, 0, 0
 local done_count, failures, corrections, clipped, cancelled = 0, {}, {}, {}, false
 local format_txt = ""
@@ -2100,8 +2120,8 @@ local function finish()
     lines[#lines + 1] = done_count .. " micro(s) traité(s) (nouvelle prise sur l'item, pistes Spike et MIDI)."
   end
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
-  if model_choice == "5" then
-    lines[#lines + 1] = "Modèle : 5 pistes (jarredou), ride et crash ensemble ; prises et fichiers marqués « 5 pistes »."
+  if model_choice == "6" then
+    lines[#lines + 1] = "Modèle : DrumSep 6 stems (aufr33 & jarredou) ; prises et fichiers marqués « 6 pistes »."
   end
   local gated = {}
   for _, j in ipairs(tasks) do
@@ -2250,7 +2270,7 @@ local function update()
     if st.stage == "Séparation" then
       ui.l2 = ("Séparation (%s)... %d %%   (reste environ %s)"):format(st.device or "?", p, st.eta or "?")
     elseif st.stage == "Téléchargement" then
-      ui.l1 = "Premier usage du modèle 5 pistes : téléchargement unique (438 Mo)"
+      ui.l1 = "Premier usage du modèle DrumSep 5 stems : téléchargement unique (438 Mo)"
       ui.l2 = ("Téléchargement... %d %%   (reste environ %s)"):format(p, st.eta or "?")
     else
       ui.l2 = ("%s...  (%s)"):format(st.stage or "Démarrage", st.device or "?")
@@ -2354,7 +2374,7 @@ local function engine_menu()
   if r == 6 then
     if other == "gpu" and not gpu then
       if msg("Aucune carte NVIDIA n'est détectée sur ce PC.\n\n" ..
-        "Installer quand même la version GPU (environ 4 à 5 Go) ?\n" ..
+        "Installer quand même la version GPU (environ 4,5 à 5,5 Go) ?\n" ..
         "En attendant une carte NVIDIA, elle fonctionnera sur le processeur.", 4) ~= 6 then return end
       mode = "gpu_forced"
     else
@@ -2381,7 +2401,7 @@ local function prepare_job(it, psub, out_dir, reserved)
   it.vol_baked = okp and baked == true
   it.base_name = sanitize(it.tname ~= "" and it.tname or it.takename)
   it.input     = join(WORK, ("in_%03d.wav"):format(#jobs + 1))
-  it.mtag = (model_choice == "5") and " 5 pistes" or ""
+  it.mtag = (model_choice == "6") and " 6 pistes" or ""
   local suffix = it.mtag .. ((it.nch == 1) and " (mono)" or "")
   local function path(label)
     return unique_path(join(out_dir, it.base_name .. " - " .. label .. suffix), ".wav", reserved)
@@ -2421,7 +2441,7 @@ end
 local ELEM_MENU  = { "-", "kick", "snare", "toms", "hihat", "ride", "crash", "cymbals" }
 local QUAL_ORDER = { { "rapide", "Rapide" }, { "normal", "Normal" }, { "max", "Max" } }
 local QUAL_HINT  = { rapide = "2 fois plus rapide", normal = "réglage prévu par le modèle", max = "2 fois plus lent" }
-local MODEL_ORDER = { { "6", "6 pistes (actuel)" }, { "5", "5 pistes (jarredou)" } }
+local MODEL_ORDER = { { "5", "DrumSep 5 stems (jarredou)", 204 }, { "6", "DrumSep 6 stems (aufr33 & jarredou)", 266 } }
 local M5_FILE = join(MODELS, "drumsep_5stems_mdx23c_jarredou.ckpt")
 
 local function elem_label(key)
@@ -2431,10 +2451,10 @@ end
 
 local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
-  local m0 = R.GetExtState("DeBleed", "model")
-  local st = { quality = QUALITIES[q0] and q0 or "normal", model = (m0 == "5") and "5" or "6" }
+  -- le modèle s'ouvre toujours sur DrumSep 5 stems ; le 6 stems se choisit pour un lancement
+  local st = { quality = QUALITIES[q0] and q0 or "normal", model = "5" }
   local m5_ready = exists(M5_FILE)
-  local W, ROW_H, TOP = with_rows and 932 or 744, 32, 142
+  local W, ROW_H, TOP = 932, 32, 142
   local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 234
   local mx, my = R.GetMousePosition()
   gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
@@ -2446,7 +2466,6 @@ local function settings_dialog(list, with_rows, on_done)
     closed = true
     gfx.quit()
     R.SetExtState("DeBleed", "quality", st.quality, true)
-    R.SetExtState("DeBleed", "model", st.model, true)
     overlap = QUALITIES[st.quality]
     model_choice = st.model
     on_done(ok)
@@ -2497,15 +2516,18 @@ local function settings_dialog(list, with_rows, on_done)
 
     -- Modèle (pour tout le lot, comme la qualité)
     text(16, 56, "Modèle")
-    for k, mm in ipairs(MODEL_ORDER) do
-      if button(100 + (k - 1) * 142, 50, 136, 28, mm[2], st.model == mm[1]) then st.model = mm[1] end
+    local bx = 100
+    for _, mm in ipairs(MODEL_ORDER) do
+      if button(bx, 50, mm[3], 28, mm[2], st.model == mm[1]) then st.model = mm[1] end
+      bx = bx + mm[3] + 6
     end
+    bx = bx + 8
     if st.model == "5" then
-      text(390, 48, "kick, caisse claire et toms plus propres", 0.55, 0.55, 0.55)
-      text(390, 65, "ride et crash ensemble" .. (m5_ready and "" or " ; 438 Mo à télécharger"), 0.55, 0.55, 0.55)
+      text(bx, 48, "kick, caisse claire et toms plus propres", 0.55, 0.55, 0.55)
+      text(bx, 65, "ride et crash ensemble" .. (m5_ready and "" or " ; 438 Mo à télécharger"), 0.55, 0.55, 0.55)
     else
-      text(390, 48, "modèle actuel", 0.55, 0.55, 0.55)
-      text(390, 65, "ride et crash séparés", 0.55, 0.55, 0.55)
+      text(bx, 48, "ride et crash séparés", 0.55, 0.55, 0.55)
+      text(bx, 65, "kick, caisse claire et toms moins propres", 0.55, 0.55, 0.55)
     end
 
     if with_rows then
@@ -2619,7 +2641,7 @@ function M.run(m)
     end
     local r = msg("Le moteur de séparation n'est pas encore installé.\n\n" ..
       "Il sera téléchargé automatiquement (aucune installation de Python nécessaire) dans :\n" ..
-      D .. "\n\nTaille : environ 1,5 Go (4 à 5 Go en version GPU). Durée : quelques minutes.\n\n" ..
+      D .. "\n\nTaille : environ 2 Go (4,5 à 5,5 Go en version GPU). Durée : quelques minutes.\n\n" ..
       "Installer maintenant ?", 4)
     if r ~= 6 then return end
     local backend = choose_backend(detect_nvidia())

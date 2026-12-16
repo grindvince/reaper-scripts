@@ -1,8 +1,12 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.16
+-- @version 4.17
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.17 : DrumSep 5 stems (jarredou) devient le modèle par défaut : la fenêtre s'ouvre toujours sur lui ;
+--           boutons nommés d'après les modèles (DrumSep 5 stems / DrumSep 6 stems) ; la mention dans les noms
+--           de prises et fichiers passe au 6 stems (« 6 pistes »). Le 5 stems est téléchargé dès
+--           l'installation du moteur (sinon au premier usage)
 --   v4.16 : choix du modèle dans les deux fenêtres (pour tout le lot, mémorisé) : « 6 pistes » (actuel, par
 --           défaut) ou « 5 pistes » (MDX23C DrumSep de jarredou : kick, caisse claire et toms plus propres,
 --           ride et crash ensemble). Le 5 pistes est téléchargé au premier usage (438 Mo) et accepté seulement
