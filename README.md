@@ -118,3 +118,25 @@ La couleur d'origine de chaque prise (et de chaque item grisé) est gardée dans
 Réglages en tête du script : `GREY_RGB` (gris des prises inactives) et `ACTIVE_MODE` (`"track"` : couleur de la piste ; `"original"` : la prise active garde sa propre couleur).
 
 Pas d'extension requise.
+
+### Tracks / grindvince_Palette degrades (couleurs de pistes en dégradé par famille)
+
+Une petite fenêtre avec un bouton par famille d'instruments (batterie, basse, guitares, chants, effets, synthés), à la couleur centrale de son dégradé ; une bande en bas de chaque bouton montre le dégradé complet.
+
+- **Clic** : les pistes sélectionnées prennent le dégradé de la famille, du début à la fin, dans l'ordre du projet (même calcul que l'action SWS *Set selected tracks to color gradient*, sans devoir changer les couleurs de dégradé de SWS à chaque famille). Annulable avec Ctrl+Z.
+- **Clic droit sur un bouton** : choisir la couleur de début, puis celle de fin. Les couleurs sont mémorisées d'une session à l'autre.
+- **Clic droit sur la barre du bas** : ancrer la fenêtre dans un docker de REAPER ou la détacher (position mémorisée).
+- **Échap** : fermer. Sur un bouton de barre d'outils, le bouton s'allume tant que la fenêtre est ouverte.
+
+Couleurs par défaut (teintes pures, une seule composante RVB varie dans chaque dégradé, donc pas de teinte terne au milieu) :
+
+| Famille | Début | Fin |
+|---|---|---|
+| Batterie | `#FF0080` | `#FF00FF` |
+| Basse | `#00FF99` | `#00FFE5` |
+| Guitares | `#00E5FF` | `#0099FF` |
+| Chants | `#6600FF` | `#BF00FF` |
+| Effets | `#80C4FF` | `#80A6FF` |
+| Synthés | `#FFB200` | `#FFFF00` |
+
+Pas d'extension requise.
