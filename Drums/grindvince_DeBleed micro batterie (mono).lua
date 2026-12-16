@@ -1,8 +1,13 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.15
+-- @version 4.16
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.16 : choix du modèle dans les deux fenêtres (pour tout le lot, mémorisé) : « 6 pistes » (actuel, par
+--           défaut) ou « 5 pistes » (MDX23C DrumSep de jarredou : kick, caisse claire et toms plus propres,
+--           ride et crash ensemble). Le 5 pistes est téléchargé au premier usage (438 Mo) et accepté seulement
+--           si son empreinte SHA-256 est la bonne ; prises et fichiers marqués « 5 pistes » pour comparer.
+--           Micro réglé en Ride ou Crash avec le 5 pistes : piste cymbales du modèle
 --   v4.15 : Spike et MIDI : le filtre contre le timbre qui frise par sympathie ne s'applique plus qu'à la
 --           caisse claire dessous ; sur la caisse claire dessus, il écartait un vrai coup faible (l'IA laisse
 --           parfois un peu de l'attaque de la caisse dans la piste de la grosse caisse ou des toms)

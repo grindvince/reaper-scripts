@@ -48,10 +48,13 @@ Dans les deux cas :
 - même résolution que le projet (format « Appliquer les FX / Coller » ou d'enregistrement)
 - volume, polarité, panoramique et effets de la prise d'origine reportés
 - tous les items sont traités en un seul passage ; qualité réglable (rapide / normal / max)
+- **modèle** au choix, pour tout le lot (mémorisé) :
+  - **6 pistes** (par défaut) : DrumSep MDX23C d'aufr33 & jarredou (kick, snare, toms, charley, ride, crash) ;
+  - **5 pistes** : DrumSep MDX23C de jarredou (kick, snare, toms, charley, cymbales). Plus propre sur les fûts (test DrumSep, SDR en dB : kick 16,7 contre 14,5 ; caisse claire 11,5 contre 9,8 ; toms 12,3 contre 10,6), mais ride et crash sortent ensemble (un micro réglé en Ride ou Crash reçoit la piste cymbales). Son auteur ne le diffuse plus : il est téléchargé au premier usage (438 Mo) depuis une copie publique et n'est accepté que si son empreinte SHA-256 est exactement celle publiée par deux dépôts indépendants (`1f8e636f…`). Les prises et fichiers obtenus avec lui portent la mention « 5 pistes », pour comparer avec le 6 pistes sur le même item.
 
 **Moteur.** Au premier lancement, le script propose d'installer son moteur de séparation dans `Data/DeBleed` (dossier de ressources de REAPER) : Python privé, PyTorch, [audio-separator](https://github.com/nomadkaraoke/python-audio-separator), FFmpeg et le modèle. Aucune installation de Python n'est nécessaire. Version processeur (environ 1,5 Go) ou GPU NVIDIA (environ 4 à 5 Go). Pour changer de version ou réparer : lancer une des actions **sans aucun item sélectionné**. Pour désinstaller : supprimer `Data/DeBleed`.
 
-**Licence du modèle.** Le modèle DrumSep (MDX23C, aufr33 & jarredou) n'a pas de licence formellement publiée par ses auteurs ; par prudence, considère-le comme réservé à un usage non commercial. Il n'est pas inclus dans ce dépôt : il est téléchargé lors de l'installation du moteur.
+**Licence des modèles.** Les modèles DrumSep (MDX23C, aufr33 & jarredou ; 5 pistes de jarredou) n'ont pas de licence formellement publiée par leurs auteurs ; par prudence, considère-les comme réservés à un usage non commercial. Ils ne sont pas inclus dans ce dépôt : le 6 pistes est téléchargé lors de l'installation du moteur, le 5 pistes à son premier usage.
 
 Windows 10/11 et macOS.
 

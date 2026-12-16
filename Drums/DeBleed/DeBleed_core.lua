@@ -106,6 +106,92 @@ DEFAULT_MODEL = "MDX23C-DrumSep-aufr33-jarredou.ckpt"
 MODEL_SR = 44100
 MAX_LAG_MS = 1.0     # recherche d'un décalage éventuel sur +/- 1 ms
 
+# Modèle « 5 pistes » : MDX23C DrumSep de jarredou (kick, snare, toms, hh, cymbals).
+# Son auteur ne le diffuse plus ; on télécharge une copie publique, acceptée seulement si son
+# empreinte SHA-256 est exactement celle publiée à l'identique par deux dépôts indépendants.
+M5_CKPT = "drumsep_5stems_mdx23c_jarredou.ckpt"
+M5_YAML = "config_drumsep_5stems_mdx23c_jarredou.yaml"
+M5_NAME = "MDX23C Model: DrumSep 5 stems by jarredou"
+M5_SIZE = 437648758
+M5_SHA256 = "1f8e636fb674b88a52c8399fde9a4ebe2b72b065ca07eed4e03ab1c9f0bfb2e0"
+M5_URLS = [
+    "https://huggingface.co/xavriley/source_separation_mirror/resolve/main/" + M5_CKPT,
+    "https://media.githubusercontent.com/media/EverlastEngineering/DrumToMIDI/"
+    "96d63f7faa3f6f9e218483d647a15310ef87a0e1/mdx_models/" + M5_CKPT,
+]
+# configuration d'origine du modèle (fichier CRLF de 1284 octets, SHA-256 d2962f43...)
+M5_YAML_SHA256 = "d2962f43d6682e8ea84e77fb50a2680e4641ba1749ee95f8ea6e96bba3278944"
+M5_YAML_TEXT = """audio:
+  chunk_size: 523776
+  dim_f: 1024
+  dim_t: 1024
+  hop_length: 512
+  n_fft: 2048
+  num_channels: 2
+  sample_rate: 44100
+  min_mean_abs: 0.000
+
+model:
+  act: gelu
+  bottleneck_factor: 4
+  growth: 128
+  norm: InstanceNorm
+  num_blocks_per_scale: 2
+  num_channels: 128
+  num_scales: 5
+  num_subbands: 4
+  scale:
+  - 2
+  - 2
+
+training:
+  batch_size: 2
+  gradient_accumulation_steps: 4
+  grad_clip: 0
+  instruments:
+  - kick
+  - snare
+  - toms
+  - hh
+  - cymbals
+  lr: 1.0
+  patience: 200
+  reduce_factor: 0.95
+  target_instrument: null
+  num_epochs: 1000
+  num_steps: 1533
+  q: 0.95
+  coarse_loss_clip: true
+  ema_momentum: 0.999
+  optimizer: prodigy
+  other_fix: false # it's needed for checking on multisong dataset if other is actually instrumental
+  use_amp: true # enable or disable usage of mixed precision (float16) - usually it must be true
+
+loss_multistft:
+  fft_sizes:
+  - 2048
+  hop_sizes:
+  - 1024
+  win_lengths:
+  - 2048
+  window: "hann_window"
+  sample_rate: 44100
+  perceptual_weighting: false
+  scale: "mel"
+  n_bins: 128
+  w_sc: 0.0
+  w_log_mag: 1.0
+  w_lin_mag: 0.0
+  w_phs: 0.0
+  mag_distance: "L1"
+
+inference:
+  extension: flac
+  batch_size: 2
+  dim_t: 512
+  num_overlap: 4
+  normalize: false"""
+
 
 class Status:
     def __init__(self, path):
@@ -261,6 +347,119 @@ def chosen_model(models_dir):
             if name:
                 return name
     return DEFAULT_MODEL
+
+
+def sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fmt_eta(sec):
+    sec = max(0, int(sec))
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
+def download_verified(urls, dest, size, sha, st):
+    """Télécharge dest depuis la première adresse qui fournit exactement le fichier attendu."""
+    import hashlib
+    import requests
+    part = dest + ".part"
+    errors = []
+    for url in urls:
+        try:
+            print("Telechargement :", url)
+            h = hashlib.sha256()
+            got, t0, last = 0, time.time(), 0.0
+            with requests.get(url, stream=True, timeout=(20, 120)) as r:
+                r.raise_for_status()
+                with open(part, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1 << 20):
+                        if not chunk:
+                            continue
+                        f.write(chunk)
+                        h.update(chunk)
+                        got += len(chunk)
+                        if got > size:
+                            raise RuntimeError("fichier plus gros que prévu")
+                        now = time.time()
+                        if now - last > 1:
+                            last = now
+                            rate = got / max(now - t0, 0.001)
+                            st.set(stage="Téléchargement", progress=int(100 * got / size),
+                                   eta=fmt_eta((size - got) / max(rate, 1)))
+            if got != size:
+                raise RuntimeError("taille %d au lieu de %d" % (got, size))
+            if h.hexdigest() != sha:
+                raise RuntimeError("empreinte SHA-256 différente")
+            os.replace(part, dest)
+            print("Telechargement verifie (SHA-256)")
+            return
+        except Exception as e:
+            print("Echec :", e)
+            errors.append("%s : %s" % (url.split("/")[2], e))
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    raise RuntimeError("modèle 5 pistes : téléchargement impossible (%s)" % " ; ".join(errors))
+
+
+def ensure_model5(models_dir, st):
+    """Met en place le modèle 5 pistes (téléchargé et vérifié une seule fois) et sa configuration."""
+    import hashlib
+    os.makedirs(models_dir, exist_ok=True)
+    ckpt = os.path.join(models_dir, M5_CKPT)
+    stamp = ckpt + ".ok"
+
+    def stamp_text():
+        s = os.stat(ckpt)
+        return "%d %d %s" % (s.st_size, s.st_mtime_ns, M5_SHA256)
+
+    ok = False
+    if os.path.isfile(ckpt):
+        try:
+            with open(stamp, encoding="utf-8") as f:
+                ok = f.read().strip() == stamp_text()
+        except OSError:
+            ok = False
+        if not ok and os.path.getsize(ckpt) == M5_SIZE:
+            st.set(stage="Vérification du modèle 5 pistes")
+            ok = sha256_file(ckpt) == M5_SHA256
+    if not ok:
+        st.set(stage="Téléchargement", progress=0, eta="?")
+        download_verified(M5_URLS, ckpt, M5_SIZE, M5_SHA256, st)
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(stamp_text())
+    data = M5_YAML_TEXT.replace("\n", "\r\n").encode("utf-8")
+    if hashlib.sha256(data).hexdigest() != M5_YAML_SHA256:
+        raise RuntimeError("configuration du modèle 5 pistes altérée")
+    yp = os.path.join(models_dir, M5_YAML)
+    try:
+        with open(yp, "rb") as f:
+            same = f.read() == data
+    except OSError:
+        same = False
+    if not same:
+        with open(yp, "wb") as f:
+            f.write(data)
+
+
+def register_model5(sep):
+    """audio-separator ne connaît que les modèles de sa liste : on y ajoute le 5 pistes (fichiers déjà en place)."""
+    orig = sep.list_supported_model_files
+
+    def patched():
+        d = orig()
+        d.setdefault("MDXC", {})[M5_NAME] = {
+            "filename": M5_CKPT, "scores": {}, "stems": ["kick", "snare", "toms", "hh", "cymbals"],
+            "target_stem": None, "download_files": [M5_CKPT, M5_YAML]}
+        return d
+
+    sep.list_supported_model_files = patched
 
 
 def prefetch(base):
@@ -785,6 +984,9 @@ def process_task(sep, t, i, tmp, st):
     ys = []
     for o in t["outputs"]:
         picked = [p for c, p in stems if c in set(o["targets"])]
+        if not picked and set(o["targets"]) & {"ride", "crash"}:
+            # modèle 5 pistes : ride et crash sortent ensemble (« cymbals »)
+            picked = [p for c, p in stems if c == "cymbals"]
         if not picked:
             raise RuntimeError("élément absent du résultat (stems : %s)" % names)
         y = None
@@ -877,7 +1079,15 @@ def run_batch(job_path):
         clean_dir(tmp)
         st.set(stage="Chargement du modèle", device=detect_device())
         sep = make_separator(job["models_dir"], tmp, job.get("overlap"))
-        sep.load_model(model_filename=chosen_model(job["models_dir"]))
+        if str(job.get("model") or "6") == "5":
+            ensure_model5(job["models_dir"], st)
+            register_model5(sep)
+            name = M5_CKPT
+        else:
+            name = chosen_model(job["models_dir"])
+        print("Modele :", name)
+        st.set(stage="Chargement du modèle", progress=0)
+        sep.load_model(model_filename=name)
         for i, t in enumerate(tasks, 1):
             st.set(task=i, stage="Préparation", progress=0, eta="?")
             try:
@@ -1468,7 +1678,7 @@ local function gate_json(g)
   return "{" .. table.concat(parts, ", ") .. "}"
 end
 
-local function job_json(tasks, overlap)
+local function job_json(tasks, overlap, model)
   local parts = {}
   for _, j in ipairs(tasks) do
     local outs = {}
@@ -1498,6 +1708,7 @@ local function job_json(tasks, overlap)
     '"log": ' .. jstr(LOG),
     '"status": ' .. jstr(STATUS),
     '"overlap": ' .. overlap,
+    '"model": ' .. jstr(model or "6"),
     '"tasks": [' .. table.concat(parts, ", ") .. "]",
   }, ", ") .. "}"
 end
@@ -1600,7 +1811,7 @@ local function import_mic(j)
   copy_take_settings(j, take)
   local rtag = (j.render and j.render ~= "ia") and (" " .. RENDER_TXT[j.render]) or ""
   R.GetSetMediaItemTakeInfo_String(take, "P_NAME",
-    j.base_name .. " - " .. j.elem.disp .. rtag .. ((j.nch == 1) and " (mono)" or ""), true)
+    j.base_name .. " - " .. j.elem.disp .. rtag .. (j.mtag or "") .. ((j.nch == 1) and " (mono)" or ""), true)
   R.SetActiveTake(take)
   R.Undo_EndBlock2(0, "DeBleed : " .. j.tname .. " -> " .. j.elem.disp, -1)
   R.UpdateArrange()
@@ -1673,7 +1884,7 @@ local function import_spike(j)
   end
   local take = R.AddTakeToMediaItem(it)
   R.SetMediaItemTake_Source(take, R.PCM_Source_CreateFromFile(j.spike_file))
-  R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " Spike", true)
+  R.GetSetMediaItemTakeInfo_String(take, "P_NAME", j.base_name .. " - " .. j.elem.disp .. " Spike" .. (j.mtag or ""), true)
   R.SetActiveTake(take)
   R.PreventUIRefresh(-1)
   R.TrackList_AdjustWindows(false)
@@ -1838,7 +2049,7 @@ local function import_oh(j)
   for _, part in ipairs(OH_PARTS) do names[#names + 1] = pname .. " - " .. part.name end
   names[#names + 1] = pname .. " - " .. OH_REST
   local tracks = ensure_children(parent, names)
-  local suffix = (j.nch == 1) and " (mono)" or ""
+  local suffix = (j.mtag or "") .. ((j.nch == 1) and " (mono)" or "")
   for k, part in ipairs(OH_PARTS) do
     add_stem_item(tracks[names[k]], j, j.outputs[k].output, j.base_name .. " - " .. part.name .. suffix)
   end
@@ -1858,6 +2069,7 @@ end
 local jobs, tasks = {}, {}
 local mode = "mic"
 local phase, cur, overlap = "export", 0, 4
+local model_choice = "6"   -- "6" : DrumSep 6 pistes (aufr33 + jarredou), "5" : DrumSep 5 pistes (jarredou)
 local engine_pid, t_launch, last_poll = nil, 0, 0
 local done_count, failures, corrections, clipped, cancelled = 0, {}, {}, {}, false
 local format_txt = ""
@@ -1888,6 +2100,9 @@ local function finish()
     lines[#lines + 1] = done_count .. " micro(s) traité(s) (nouvelle prise sur l'item, pistes Spike et MIDI)."
   end
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
+  if model_choice == "5" then
+    lines[#lines + 1] = "Modèle : 5 pistes (jarredou), ride et crash ensemble ; prises et fichiers marqués « 5 pistes »."
+  end
   local gated = {}
   for _, j in ipairs(tasks) do
     if j.open_pct and j.open_pct >= 0 then
@@ -1983,7 +2198,7 @@ local function update()
     if not j then
       -- tout est exporté : lancement du moteur
       if #tasks == 0 then phase = "end" return end
-      write_file(JOBFILE, job_json(tasks, overlap))
+      write_file(JOBFILE, job_json(tasks, overlap, model_choice))
       launch_engine()
       t_launch = R.time_precise()
       phase = "wait"
@@ -2034,11 +2249,15 @@ local function update()
     local p = tonumber(st.progress) or 0
     if st.stage == "Séparation" then
       ui.l2 = ("Séparation (%s)... %d %%   (reste environ %s)"):format(st.device or "?", p, st.eta or "?")
+    elseif st.stage == "Téléchargement" then
+      ui.l1 = "Premier usage du modèle 5 pistes : téléchargement unique (438 Mo)"
+      ui.l2 = ("Téléchargement... %d %%   (reste environ %s)"):format(p, st.eta or "?")
     else
       ui.l2 = ("%s...  (%s)"):format(st.stage or "Démarrage", st.device or "?")
       if st.stage ~= "Écriture" then p = 0 end
     end
     ui.frac = 0.05 + 0.95 * ((i - 1) + p / 100) / math.max(#tasks, 1)
+    if st.stage == "Téléchargement" then ui.frac = 0.05 * p / 100 end
     if st.state == "done" or st.state == "error" then
       handle_results(st)
       for _, t in ipairs(tasks) do
@@ -2162,7 +2381,8 @@ local function prepare_job(it, psub, out_dir, reserved)
   it.vol_baked = okp and baked == true
   it.base_name = sanitize(it.tname ~= "" and it.tname or it.takename)
   it.input     = join(WORK, ("in_%03d.wav"):format(#jobs + 1))
-  local suffix = (it.nch == 1) and " (mono)" or ""
+  it.mtag = (model_choice == "5") and " 5 pistes" or ""
+  local suffix = it.mtag .. ((it.nch == 1) and " (mono)" or "")
   local function path(label)
     return unique_path(join(out_dir, it.base_name .. " - " .. label .. suffix), ".wav", reserved)
   end
@@ -2184,7 +2404,7 @@ local function prepare_job(it, psub, out_dir, reserved)
     -- la sortie porte toujours les catégories de l'élément (la détection des coups en a besoin), même sans rendu
     it.outputs = { { targets = it.elem.targets, output = (it.render ~= "none") and path(it.elem.disp .. rtag) or "" } }
     if it.spike_on then
-      it.spike_file = unique_path(join(out_dir, it.base_name .. " - " .. it.elem.disp .. " Spike"), ".wav", reserved)
+      it.spike_file = unique_path(join(out_dir, it.base_name .. " - " .. it.elem.disp .. " Spike" .. it.mtag), ".wav", reserved)
     end
     if it.midi_note then
       it.midi_file = join(WORK, ("midi_%03d.txt"):format(#jobs + 1))
@@ -2195,12 +2415,14 @@ end
 
 ---------------------------------------------------------------------------
 -- Fenêtre de réglages à boutons
---   with_rows = true  : qualité + pour chaque micro l'élément (menu) et le rendu (3 boutons)
---   with_rows = false : qualité seule (action overheads)
+--   with_rows = true  : qualité, modèle + pour chaque micro l'élément (menu), le rendu et les options
+--   with_rows = false : qualité et modèle seuls (action overheads)
 ---------------------------------------------------------------------------
 local ELEM_MENU  = { "-", "kick", "snare", "toms", "hihat", "ride", "crash", "cymbals" }
 local QUAL_ORDER = { { "rapide", "Rapide" }, { "normal", "Normal" }, { "max", "Max" } }
 local QUAL_HINT  = { rapide = "2 fois plus rapide", normal = "réglage prévu par le modèle", max = "2 fois plus lent" }
+local MODEL_ORDER = { { "6", "6 pistes (actuel)" }, { "5", "5 pistes (jarredou)" } }
+local M5_FILE = join(MODELS, "drumsep_5stems_mdx23c_jarredou.ckpt")
 
 local function elem_label(key)
   if key == "-" then return "- ignorer -" end
@@ -2209,9 +2431,11 @@ end
 
 local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
-  local st = { quality = QUALITIES[q0] and q0 or "normal" }
-  local W, ROW_H, TOP = with_rows and 932 or 744, 32, 108
-  local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 200
+  local m0 = R.GetExtState("DeBleed", "model")
+  local st = { quality = QUALITIES[q0] and q0 or "normal", model = (m0 == "5") and "5" or "6" }
+  local m5_ready = exists(M5_FILE)
+  local W, ROW_H, TOP = with_rows and 932 or 744, 32, 142
+  local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 234
   local mx, my = R.GetMousePosition()
   gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
            W, H, 0, math.max(0, mx - W // 2), math.max(0, my - 80))
@@ -2222,7 +2446,9 @@ local function settings_dialog(list, with_rows, on_done)
     closed = true
     gfx.quit()
     R.SetExtState("DeBleed", "quality", st.quality, true)
+    R.SetExtState("DeBleed", "model", st.model, true)
     overlap = QUALITIES[st.quality]
+    model_choice = st.model
     on_done(ok)
   end
 
@@ -2269,11 +2495,24 @@ local function settings_dialog(list, with_rows, on_done)
     end
     text(390, 22, QUAL_HINT[st.quality], 0.55, 0.55, 0.55)
 
+    -- Modèle (pour tout le lot, comme la qualité)
+    text(16, 56, "Modèle")
+    for k, mm in ipairs(MODEL_ORDER) do
+      if button(100 + (k - 1) * 142, 50, 136, 28, mm[2], st.model == mm[1]) then st.model = mm[1] end
+    end
+    if st.model == "5" then
+      text(390, 48, "kick, caisse claire et toms plus propres", 0.55, 0.55, 0.55)
+      text(390, 65, "ride et crash ensemble" .. (m5_ready and "" or " ; 438 Mo à télécharger"), 0.55, 0.55, 0.55)
+    else
+      text(390, 48, "modèle actuel", 0.55, 0.55, 0.55)
+      text(390, 65, "ride et crash séparés", 0.55, 0.55, 0.55)
+    end
+
     if with_rows then
-      text(16, 58, "Rendu (nouvelle prise) : DeBleed = l'élément isolé par l'IA, Hybride = graves IA + aigus d'origine, Porte = le son d'origine ouvert par l'IA ; recliquer = aucun", 0.6, 0.6, 0.6)
-      text(16, 78, "Options : Spike = piste de déclenchement (sidechain 3/4)     MIDI = piste MIDI, une note par coup (vélocité = force du coup)", 0.6, 0.6, 0.6)
+      text(16, 92, "Rendu (nouvelle prise) : DeBleed = élément isolé par l'IA, Hybride = graves IA + aigus d'origine, Porte = son d'origine ouvert par l'IA", 0.6, 0.6, 0.6)
+      text(16, 112, "Options : Spike = piste de déclenchement (sidechain 3/4)     MIDI = piste MIDI, une note par coup (vélocité = force du coup)", 0.6, 0.6, 0.6)
       local y = TOP
-      text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu", 0.7, 0.7, 0.7)
+      text(16, y, "Piste", 0.7, 0.7, 0.7); text(246, y, "Élément", 0.7, 0.7, 0.7); text(396, y, "Rendu   (recliquer = aucun)", 0.7, 0.7, 0.7)
       text(660, y, "Spike", 0.7, 0.7, 0.7); text(726, y, "MIDI", 0.7, 0.7, 0.7); text(788, y, "Note", 0.7, 0.7, 0.7)
       y = y + 26
       for _, it in ipairs(list) do
@@ -2330,8 +2569,8 @@ local function settings_dialog(list, with_rows, on_done)
     else
       local names = {}
       for _, it in ipairs(list) do names[#names + 1] = it.tname end
-      text(16, 62, #list .. " item(s) à séparer en Kick, Snare, Toms, Cymbales et Reste :")
-      text(16, 84, fit(table.concat(names, ", "), W - 32), 0.6, 0.6, 0.6)
+      text(16, 96, #list .. " item(s) à séparer en Kick, Snare, Toms, Cymbales et Reste :")
+      text(16, 118, fit(table.concat(names, ", "), W - 32), 0.6, 0.6, 0.6)
     end
 
     text(16, H - 40, "Entrée = lancer, Échap = annuler", 0.5, 0.5, 0.5)
