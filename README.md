@@ -136,7 +136,7 @@ Couleurs par défaut (teintes pures, une seule composante RVB varie dans chaque 
 | Basse | `#00FF99` | `#00FFE5` |
 | Guitares | `#00E5FF` | `#0099FF` |
 | Chants | `#6600FF` | `#BF00FF` |
-| Effets | `#80C4FF` | `#80A6FF` |
-| Synthés | `#FFB200` | `#FFFF00` |
+| Effets | `#80E5FF` | `#80CAFF` |
+| Synthés | `#EEFF00` | `#BFFF00` |
 
 Pas d'extension requise.

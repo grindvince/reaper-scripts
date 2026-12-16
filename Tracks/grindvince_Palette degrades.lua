@@ -1,8 +1,10 @@
 -- @description grindvince_Palette degrades : un bouton par famille d'instruments pour colorer les pistes en dégradé
--- @version 1.0
+-- @version 1.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.1 : nouvelles couleurs par défaut : effets en bleu ciel azur (#80E5FF → #80CAFF),
+--          synthés en jaune fluo acidulé (#EEFF00 → #BFFF00)
 --   v1.0 : première version : fenêtre à 6 boutons (batterie, basse, guitares, chants, effets, synthés)
 --          à la couleur centrale de leur dégradé ; clic = dégradé sur les pistes sélectionnées,
 --          clic droit = couleurs de début et de fin (mémorisées), fenêtre ancrable
@@ -17,7 +19,7 @@
 --   - Échap : fermer. Sur un bouton de barre d'outils, le bouton s'allume tant que la fenêtre est ouverte.
 --
 --   Couleurs par défaut : batterie #FF0080 → #FF00FF, basse #00FF99 → #00FFE5, guitares #00E5FF → #0099FF,
---   chants #6600FF → #BF00FF, effets #80C4FF → #80A6FF, synthés #FFB200 → #FFFF00.
+--   chants #6600FF → #BF00FF, effets #80E5FF → #80CAFF, synthés #EEFF00 → #BFFF00.
 
 ----------------------------------------------------------------------
 -- COULEURS PAR DÉFAUT (modifiables ensuite au clic droit)
@@ -27,8 +29,8 @@ local FAMILLES = {
   { nom = "Basse",    debut = "#00FF99", fin = "#00FFE5" },
   { nom = "Guitares", debut = "#00E5FF", fin = "#0099FF" },
   { nom = "Chants",   debut = "#6600FF", fin = "#BF00FF" },
-  { nom = "Effets",   debut = "#80C4FF", fin = "#80A6FF" },
-  { nom = "Synthés",  debut = "#FFB200", fin = "#FFFF00" },
+  { nom = "Effets",   debut = "#80E5FF", fin = "#80CAFF" },
+  { nom = "Synthés",  debut = "#EEFF00", fin = "#BFFF00" },
 }
 
 local TITRE   = "grindvince_Palette degrades"
