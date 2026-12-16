@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="bccd1c19b861da0b16144aa5725ec4dcc817614c">
+<index version="1" name="grindvince" commit="60371fd9555d1eb63e0469a1d318f4fb5e1f6515">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -804,6 +804,14 @@ marche/arrêt) ; actions « Installer » (démarrage automatique avec REAPER) et
 à la couleur centrale de leur dégradé ; clic = dégradé sur les pistes sélectionnées,
 clic droit = couleurs de début et de fin (mémorisées), fenêtre ancrable]]></changelog>
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/bccd1c19b861da0b16144aa5725ec4dcc817614c/Tracks/grindvince_Palette%20degrades.lua</source>
+      </version>
+      <version name="1.1" author="Vincent (grindvince)" time="2026-12-16T18:13:57Z">
+        <changelog><![CDATA[v1.1 : nouvelles couleurs par défaut : effets en bleu ciel azur (#80E5FF → #80CAFF),
+synthés en jaune fluo acidulé (#EEFF00 → #BFFF00)
+v1.0 : première version : fenêtre à 6 boutons (batterie, basse, guitares, chants, effets, synthés)
+à la couleur centrale de leur dégradé ; clic = dégradé sur les pistes sélectionnées,
+clic droit = couleurs de début et de fin (mémorisées), fenêtre ancrable]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/60371fd9555d1eb63e0469a1d318f4fb5e1f6515/Tracks/grindvince_Palette%20degrades.lua</source>
       </version>
     </reapack>
   </category>
