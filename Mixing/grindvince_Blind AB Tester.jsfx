@@ -1,0 +1,605 @@
+desc:grindvince_Blind A/B Tester (test à l'aveugle entre pistes)
+tags: utility mixing blind test ab comparison loudness
+author: Vincent (grindvince)
+version: 1.0
+link: https://github.com/grindvince/reaper-scripts
+changelog:
+  v1.0 : première version : coupure invisible des pistes, tirage au hasard,
+         notes Bien / Moyen / Nul, classement final, mesure et égalisation des niveaux
+about:
+  # Blind A/B Tester
+  Test à l'aveugle entre plusieurs versions d'une même piste (jusqu'à 8),
+  par exemple trois émulations de 1176.
+
+  Duplique la piste, un traitement différent par copie, et mets cet effet en
+  dernier dans la chaîne de chaque copie. Toutes les instances communiquent
+  entre elles : ouvre n'importe laquelle, elle sert de télécommande. Pas de
+  piste auxiliaire, pas de routage. Pendant le test, chaque instance se coupe
+  elle-même sauf celle tirée au sort : aucun mute ni solo ne s'allume dans
+  REAPER.
+
+  1. Préparation : lance la lecture. Chaque source s'affiche avec son niveau
+     (LUFS intégré, porte à -70). « Égaliser les niveaux » aligne tout le monde
+     sur la source la plus faible (réglage Gain de chaque instance).
+  2. Test : Bien / Moyen / Nul. Chaque note coupe le son 0,3 s, que la source
+     change ou non, puis une source est tirée au hasard (parfois la même).
+  3. Résultats : classement par note moyenne, clic sur une ligne pour réécouter.
+
+  Pendant le test : aucun solo/mute REAPER sur ces pistes, faders et pan
+  identiques (ils agissent après l'effet). Pistes stéréo. REAPER 6.74 ou plus.
+  Si le numéro de piste affiché est décalé d'un cran, mettre TRACK_OFFSET à 0
+  en tête du code.
+
+slider1:0<-24,24,0.1>Gain (dB)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+options:gmem=grindvinceBlindAB
+
+@init
+ext_noinit = 1;
+
+TRACK_OFFSET = 1;  // mettre 0 si les numéros de piste affichés sont décalés d'un cran
+MAXS = 8;          // nombre maximum de sources
+STALE = 3;         // secondes sans signe de vie avant qu'une source soit considérée absente
+DIP = 0.3;         // durée de la coupure à chaque note (secondes)
+
+// --- Plan de la mémoire partagée (gmem) ---
+G_UI = 0;          // écran : 0 préparation, 1 test, 2 résultats
+G_AUDIO = 1;       // 0 : toutes les pistes passent, 1 : seule la source G_SEL passe
+G_SEL = 2;         // source actuellement audible
+G_SWITCH = 3;      // compteur de bascule (déclenche la coupure)
+G_TRIAL = 4;       // numéro de l'écoute en cours
+G_MRESET = 5;      // compteur de remise à zéro de la mesure
+G_POOLN = 6;       // nombre de sources dans le test
+G_LASTS = 7;       // dernière source notée (pour annuler)
+G_LASTSC = 8;      // dernière note donnée
+G_HASUNDO = 9;     // annulation possible
+G_POOL = 20;       // liste des sources du test
+G_OWNER = 100;     // jeton de l'instance propriétaire de chaque numéro
+G_HB = 200;        // dernier signe de vie
+G_LUFS = 300;      // niveau mesuré (avant gain)
+G_GAIN = 400;      // gain réglé
+G_TRK = 500;       // piste hôte
+G_SUM = 600;       // somme des notes
+G_CNT = 700;       // nombre de notes
+G_NB = 800;        // nombre de "Bien"
+G_NM = 900;        // nombre de "Moyen"
+G_NN = 1000;       // nombre de "Nul"
+G_REQG = 1100;     // gain demandé par la télécommande
+G_REQF = 1200;     // drapeau de demande de gain
+
+ORD = 64;          // mémoire locale pour le tri des résultats
+
+// --- Dessin ---
+function col(r, g, b, a) ( gfx_r = r; gfx_g = g; gfx_b = b; gfx_a = a; );
+
+function txt(xx, yy, s) ( gfx_x = xx; gfx_y = yy; gfx_drawstr(s); );
+
+function txtc(xx, yy, ww, hh, s) local(tw, th) (
+  gfx_measurestr(s, tw, th);
+  gfx_x = xx + (ww - tw) * 0.5;
+  gfx_y = yy + (hh - th) * 0.5;
+  gfx_drawstr(s);
+);
+
+function inside(xx, yy, ww, hh) (
+  mouse_x >= xx && mouse_x < xx + ww && mouse_y >= yy && mouse_y < yy + hh;
+);
+
+function button(xx, yy, ww, hh, s, r, g, b) local(hov, hit) (
+  hov = inside(xx, yy, ww, hh);
+  col(r, g, b, hov ? 1 : 0.78);
+  gfx_rect(xx, yy, ww, hh);
+  col(1, 1, 1, 1);
+  txtc(xx, yy, ww, hh, s);
+  hit = hov && click && !consumed;
+  hit ? (consumed = 1);
+  hit;
+);
+
+function rowhit(xx, yy, ww, hh) local(hit) (
+  hit = inside(xx, yy, ww, hh) && click && !consumed;
+  hit ? (consumed = 1);
+  hit;
+);
+
+function say(s) ( strcpy(#msg, s); msg_until = time_precise() + 4; );
+
+// --- Sources ---
+function alive(i) (
+  (gmem[G_OWNER + i] != 0) && (time_precise() - gmem[G_HB + i] < STALE);
+);
+
+function trkname(dest, i) local(t) (
+  t = gmem[G_TRK + i];
+  t >= 0 ? (
+    sprintf(dest, "Piste %d", t + TRACK_OFFSET);
+  ) : (
+    t == -1 ? strcpy(dest, "Master") : strcpy(dest, "Hors piste");
+  );
+  dest;
+);
+
+function score(i) (
+  gmem[G_CNT + i] > 0 ? gmem[G_SUM + i] / gmem[G_CNT + i] : -1;
+);
+
+function better(a, b) local(sa, sb) (
+  sa = score(a); sb = score(b);
+  (sa > sb) || (sa == sb && gmem[G_CNT + a] > gmem[G_CNT + b]);
+);
+
+// Prend le premier numéro libre (ou abandonné) pour cette instance
+function claim(t) local(i, f) (
+  f = 0;
+  i = 1;
+  while (f == 0 && i <= MAXS) (
+    (gmem[G_OWNER + i] == 0 || t - gmem[G_HB + i] > STALE) ? (f = i);
+    i += 1;
+  );
+  f > 0 ? (
+    gmem[G_OWNER + f] = mytok;
+    gmem[G_HB + f] = t;
+    gmem[G_REQF + f] = 0;
+    myid = f;
+  );
+);
+
+// --- Logique du test (appelée depuis l'interface) ---
+function pick_next() local(n, k) (
+  n = gmem[G_POOLN];
+  n > 0 ? (
+    k = floor(rand(n));
+    k >= n ? (k = n - 1);
+    gmem[G_SEL] = gmem[G_POOL + k];
+  );
+  gmem[G_SWITCH] += 1;
+);
+
+function reset_scores() local(i) (
+  i = 1;
+  while (i <= MAXS) (
+    gmem[G_SUM + i] = 0;
+    gmem[G_CNT + i] = 0;
+    gmem[G_NB + i] = 0;
+    gmem[G_NM + i] = 0;
+    gmem[G_NN + i] = 0;
+    i += 1;
+  );
+  gmem[G_TRIAL] = 0;
+  gmem[G_HASUNDO] = 0;
+);
+
+function start_test() local(i, n, ok) (
+  n = 0;
+  i = 1;
+  while (i <= MAXS) (
+    alive(i) ? (
+      gmem[G_POOL + n] = i;
+      n += 1;
+    );
+    i += 1;
+  );
+  ok = n >= 2;
+  ok ? (
+    reset_scores();
+    gmem[G_POOLN] = n;
+    // mélange le générateur aléatoire selon l'instant du clic
+    i = floor((time_precise() - floor(time_precise())) * 1000);
+    while (i > 0) ( rand(1); i -= 1; );
+    gmem[G_TRIAL] = 1;
+    gmem[G_UI] = 1;
+    gmem[G_AUDIO] = 1;
+    pick_next();
+  );
+  ok;
+);
+
+function rate(sc) local(s) (
+  s = gmem[G_SEL];
+  s >= 1 ? (
+    gmem[G_SUM + s] += sc;
+    gmem[G_CNT + s] += 1;
+    sc == 2 ? (gmem[G_NB + s] += 1) : (sc == 1 ? (gmem[G_NM + s] += 1) : (gmem[G_NN + s] += 1));
+    gmem[G_LASTS] = s;
+    gmem[G_LASTSC] = sc;
+    gmem[G_HASUNDO] = 1;
+  );
+  gmem[G_TRIAL] += 1;
+  pick_next();
+);
+
+function undo_last() local(s, sc) (
+  gmem[G_HASUNDO] ? (
+    s = gmem[G_LASTS];
+    sc = gmem[G_LASTSC];
+    gmem[G_SUM + s] -= sc;
+    gmem[G_CNT + s] -= 1;
+    sc == 2 ? (gmem[G_NB + s] -= 1) : (sc == 1 ? (gmem[G_NM + s] -= 1) : (gmem[G_NN + s] -= 1));
+    gmem[G_TRIAL] -= 1;
+    gmem[G_SEL] = s;          // on revient sur la source qu'on vient de noter
+    gmem[G_SWITCH] += 1;
+    gmem[G_HASUNDO] = 0;
+  );
+);
+
+// Aligne toutes les sources mesurées sur la plus faible (jamais de gain positif)
+function equalize() local(i, ref, n) (
+  ref = 1000;
+  n = 0;
+  i = 1;
+  while (i <= MAXS) (
+    (alive(i) && gmem[G_LUFS + i] > -150) ? (
+      ref = min(ref, gmem[G_LUFS + i]);
+      n += 1;
+    );
+    i += 1;
+  );
+  n >= 2 ? (
+    i = 1;
+    while (i <= MAXS) (
+      (alive(i) && gmem[G_LUFS + i] > -150) ? (
+        gmem[G_REQG + i] = ref - gmem[G_LUFS + i];
+        gmem[G_REQF + i] = 1;
+      );
+      i += 1;
+    );
+  );
+  n;
+);
+
+// --- Écrans ---
+function draw_setup() local(i, yy, n, m, raw, gn, aft, lo, hi, solo, hov, rw, bw) (
+  gfx_setfont(2); col(1, 1, 1, 1);
+  txt(16, 12, "Blind A/B  -  préparation");
+  gfx_setfont(1); col(0.65, 0.65, 0.68, 1);
+  myid > 0 ? (
+    trkname(#tn, myid);
+    sprintf(#t, "Cette fenêtre : source %d, %s", myid, #tn);
+  ) : (
+    strcpy(#t, "Cette fenêtre : pas encore enregistrée (lance la lecture)");
+  );
+  txt(16, 42, #t);
+
+  yy = 74;
+  col(0.5, 0.5, 0.53, 1);
+  txt(20, yy, "Src"); txt(60, yy, "Piste"); txt(160, yy, "Mesuré");
+  txt(270, yy, "Gain"); txt(350, yy, "Après gain"); txt(470, yy, "Écoute");
+  yy += 24;
+
+  rw = gfx_w - 24;
+  n = 0; m = 0; lo = 1000; hi = -1000;
+  i = 1;
+  while (i <= MAXS) (
+    alive(i) ? (
+      n += 1;
+      solo = gmem[G_AUDIO] == 1 && gmem[G_SEL] == i;
+      hov = inside(12, yy - 4, rw, 24);
+      solo ? col(0.2, 0.38, 0.62, 1) : col(1, 1, 1, hov ? 0.1 : 0.04);
+      gfx_rect(12, yy - 4, rw, 24);
+      rowhit(12, yy - 4, rw, 24) ? (
+        solo ? (gmem[G_AUDIO] = 0) : (gmem[G_AUDIO] = 1; gmem[G_SEL] = i;);
+        gmem[G_SWITCH] += 1;
+      );
+      col(1, 1, 1, 1);
+      sprintf(#t, "%d", i); txt(20, yy, #t);
+      trkname(#t, i); txt(60, yy, #t);
+      raw = gmem[G_LUFS + i];
+      gn = gmem[G_GAIN + i];
+      raw > -150 ? (
+        sprintf(#t, "%.1f LUFS", raw); txt(160, yy, #t);
+        aft = raw + gn;
+        sprintf(#t, "%.1f LUFS", aft); txt(350, yy, #t);
+        lo = min(lo, aft); hi = max(hi, aft);
+        m += 1;
+      ) : (
+        col(0.5, 0.5, 0.53, 1);
+        txt(160, yy, "pas de signal"); txt(350, yy, "-");
+        col(1, 1, 1, 1);
+      );
+      gn >= 0 ? sprintf(#t, "+%.1f dB", gn) : sprintf(#t, "%.1f dB", gn);
+      txt(270, yy, #t);
+      solo ? txt(470, yy, "SOLO");
+      yy += 28;
+    );
+    i += 1;
+  );
+
+  n == 0 ? (
+    col(0.95, 0.7, 0.35, 1);
+    txt(20, yy, "Aucune source détectée. Mets ce plugin en fin de chaîne");
+    yy += 20;
+    txt(20, yy, "sur chaque piste à comparer, puis lance la lecture.");
+    yy += 28;
+  );
+
+  yy += 6;
+  m >= 2 ? (
+    (hi - lo < 0.5) ? col(0.45, 0.85, 0.5, 1) : col(1, 0.65, 0.25, 1);
+    sprintf(#t, "Écart de niveau entre sources : %.1f dB", hi - lo);
+    txt(20, yy, #t);
+    yy += 24;
+  );
+  col(0.55, 0.55, 0.58, 1);
+  txt(20, yy, "Clic sur une ligne : écouter cette source seule (re-clic : toutes).");
+  yy += 18;
+  txt(20, yy, "Pendant le test : aucun solo/mute REAPER, faders et pan identiques.");
+
+  yy = gfx_h - 56;
+  bw = (gfx_w - 32 - 20) / 3;
+  button(16, yy, bw, 40, "Mesure à zéro", 0.3, 0.3, 0.33) ? (
+    gmem[G_MRESET] += 1;
+    say("Mesure remise à zéro : laisse jouer un passage représentatif.");
+  );
+  button(26 + bw, yy, bw, 40, "Égaliser les niveaux", 0.2, 0.4, 0.65) ? (
+    equalize() >= 2 ? say("Niveaux alignés sur la source la plus faible.")
+                    : say("Pas assez de mesures : lance la lecture d'abord.");
+  );
+  button(36 + 2 * bw, yy, bw, 40, "Démarrer le test", 0.2, 0.55, 0.3) ? (
+    start_test() ? say("C'est parti : écoute, puis note.")
+                 : say("Il faut au moins 2 sources actives (lecture lancée ?).");
+  );
+);
+
+function draw_test() local(bw, yy) (
+  gfx_setfont(2); col(1, 1, 1, 1);
+  txt(16, 12, "Test à l'aveugle");
+  gfx_setfont(1); col(0.65, 0.65, 0.68, 1);
+  sprintf(#t, "Écoute n°%d   -   %d sources en jeu", gmem[G_TRIAL], gmem[G_POOLN]);
+  txt(16, 42, #t);
+
+  gfx_setfont(2); col(0.92, 0.92, 0.94, 1);
+  txtc(0, 78, gfx_w, 30, "Ce que tu entends, c'est :");
+
+  bw = (gfx_w - 32 - 24) / 3;
+  yy = 122;
+  gfx_setfont(3);
+  locked = time_precise() < lock_until;
+  locked ? (consumed = 1);   // anti double-clic pendant la bascule
+  button(16, yy, bw, 120, "Bien", 0.18, 0.55, 0.3) ? ( rate(2); lock_until = time_precise() + 0.8; );
+  button(28 + bw, yy, bw, 120, "Moyen", 0.78, 0.52, 0.12) ? ( rate(1); lock_until = time_precise() + 0.8; );
+  button(40 + 2 * bw, yy, bw, 120, "Nul", 0.72, 0.2, 0.18) ? ( rate(0); lock_until = time_precise() + 0.8; );
+  locked ? (consumed = 0);
+
+  gfx_setfont(1); col(0.55, 0.55, 0.58, 1);
+  txtc(0, yy + 134, gfx_w, 20, "Chaque note coupe brièvement le son, que la source change ou non.");
+
+  yy = gfx_h - 56;
+  gmem[G_HASUNDO] ? (
+    button(16, yy, 230, 40, "Annuler la dernière note", 0.3, 0.3, 0.33) ? (
+      undo_last();
+      say("Dernière note annulée : réécoute et renote.");
+    );
+  );
+  button(gfx_w - 16 - 230, yy, 230, 40, "Voir les résultats", 0.2, 0.4, 0.65) ? (
+    gmem[G_UI] = 2;
+  );
+);
+
+function draw_results() local(n, i, j, tmp, yy, id, cnt, avg, solo, rw, rowh, total, big, y2) (
+  n = gmem[G_POOLN];
+  i = 0;
+  total = 0;
+  while (i < n) (
+    ORD[i] = gmem[G_POOL + i];
+    total += gmem[G_CNT + ORD[i]];
+    i += 1;
+  );
+  // tri par note moyenne décroissante (puis nombre d'écoutes)
+  i = 1;
+  while (i < n) (
+    tmp = ORD[i];
+    j = i - 1;
+    while (j >= 0 && better(tmp, ORD[j])) ( ORD[j + 1] = ORD[j]; j -= 1; );
+    ORD[j + 1] = tmp;
+    i += 1;
+  );
+
+  gfx_setfont(2); col(1, 1, 1, 1);
+  txt(16, 12, "Résultats");
+  gfx_setfont(1); col(0.65, 0.65, 0.68, 1);
+  sprintf(#t, "%d notes au total   -   clic sur une ligne pour réécouter la source", total);
+  txt(16, 42, #t);
+
+  rw = gfx_w - 24;
+  rowh = max(40, min(56, (gfx_h - 76 - 96) / max(n, 1)));
+  big = rowh >= 50;
+  y2 = big ? 30 : 20;
+  yy = 76;
+  i = 0;
+  while (i < n) (
+    id = ORD[i];
+    cnt = gmem[G_CNT + id];
+    avg = score(id);
+    solo = gmem[G_AUDIO] == 1 && gmem[G_SEL] == id;
+
+    solo ? col(0.2, 0.38, 0.62, 1) : col(1, 1, 1, inside(12, yy, rw, rowh - 4) ? 0.1 : 0.04);
+    gfx_rect(12, yy, rw, rowh - 4);
+    rowhit(12, yy, rw, rowh - 4) ? (
+      gmem[G_AUDIO] = 1;
+      gmem[G_SEL] = id;
+      gmem[G_SWITCH] += 1;
+    );
+
+    gfx_setfont(big ? 2 : 1); col(1, 1, 1, 1);
+    sprintf(#t, "%d.", i + 1); txt(22, yy + 4, #t);
+    trkname(#t, id); txt(52, yy + 4, #t);
+
+    col(1, 1, 1, 0.15);
+    gfx_rect(220, yy + 9, 160, 12);
+    cnt > 0 ? (
+      col(0.35, 0.75, 0.45, 1);
+      gfx_rect(220, yy + 9, max(2, 160 * avg / 2), 12);
+      col(1, 1, 1, 1);
+      sprintf(#t, "%.1f / 10", avg * 5);
+      txt(392, yy + 4, #t);
+    ) : (
+      col(0.6, 0.6, 0.62, 1);
+      txt(392, yy + 4, "pas notée");
+    );
+
+    gfx_setfont(1); col(0.68, 0.68, 0.7, 1);
+    sprintf(#t, "source %d   -   Bien %d  ·  Moyen %d  ·  Nul %d   -   %d écoute(s)",
+            id, gmem[G_NB + id], gmem[G_NM + id], gmem[G_NN + id], cnt);
+    txt(52, yy + y2, #t);
+    solo ? ( col(0.7, 0.85, 1, 1); txt(gfx_w - 92, yy + y2, "en écoute"); );
+
+    yy += rowh;
+    i += 1;
+  );
+
+  yy = gfx_h - 56;
+  button(16, yy, 230, 40, "Retour à la préparation", 0.3, 0.3, 0.33) ? (
+    gmem[G_UI] = 0;
+    gmem[G_AUDIO] = 0;
+    gmem[G_SWITCH] += 1;
+  );
+  button(gfx_w - 16 - 230, yy, 230, 40, "Nouveau test", 0.2, 0.55, 0.3) ? (
+    start_test() ? say("Nouveau test lancé.") : say("Il faut au moins 2 sources actives.");
+  );
+);
+
+// --- Initialisation de l'instance ---
+mytok == 0 ? (
+  mytok = 1 + floor(rand(15000000)) + floor((time_precise() - floor(time_precise())) * 1000000);
+);
+
+// Filtres de pondération K (ITU-R BS.1770) pour la mesure de niveau
+kf0 = 1681.974450955533; kG = 3.999843853973347; kQ = 0.7071752369554196;
+kK = tan($pi * kf0 / srate);
+kVh = 10 ^ (kG / 20);
+kVb = kVh ^ 0.4996667741545416;
+ka0 = 1 + kK / kQ + kK * kK;
+p_b0 = (kVh + kVb * kK / kQ + kK * kK) / ka0;
+p_b1 = 2 * (kK * kK - kVh) / ka0;
+p_b2 = (kVh - kVb * kK / kQ + kK * kK) / ka0;
+p_a1 = 2 * (kK * kK - 1) / ka0;
+p_a2 = (1 - kK / kQ + kK * kK) / ka0;
+
+kf0 = 38.13547087602444; kQ = 0.5003270373238773;
+kK = tan($pi * kf0 / srate);
+ka0 = 1 + kK / kQ + kK * kK;
+h_b0 = 1; h_b1 = -2; h_b2 = 1;
+h_a1 = 2 * (kK * kK - 1) / ka0;
+h_a2 = (1 - kK / kQ + kK * kK) / ka0;
+
+pL1 = pL2 = hL1 = hL2 = pR1 = pR2 = hR1 = hR2 = 0;
+
+gcoef = 1 - exp(-1 / (0.02 * srate));   // lissage du gain : 20 ms
+mcoef = 1 - exp(-1 / (0.005 * srate));  // fondu de coupure : 5 ms
+dip_len = floor(DIP * srate);
+dip_left = 0;
+last_sw = gmem[G_SWITCH];
+last_mr = gmem[G_MRESET];
+glin = 10 ^ (slider1 / 20);
+glin_t = glin;
+mute = 0;
+target = 0;
+next_try = 0;
+next_place = 0;
+trk = -3;
+inactive = 0;
+
+@block
+now = time_precise();
+
+// Où est-on ? (numéro de piste, projet actif ou non)
+now >= next_place ? (
+  trk = get_host_placement(chainpos, hflags);
+  inactive = hflags & 4;
+  next_place = now + 0.5;
+);
+
+// Numéro de source perdu (pris par une autre instance) ?
+(myid > 0 && gmem[G_OWNER + myid] != mytok) ? (myid = 0);
+
+inactive ? (
+  myid > 0 ? ( gmem[G_OWNER + myid] = 0; myid = 0; );
+) : (
+  (myid == 0 && now >= next_try) ? (
+    claim(now);
+    next_try = now + 0.2 + rand(0.3);
+  );
+);
+
+myid > 0 ? (
+  gmem[G_HB + myid] = now;
+  gmem[G_TRK + myid] = trk;
+  gmem[G_REQF + myid] == 1 ? (
+    slider1 = max(-24, min(24, gmem[G_REQG + myid]));
+    sliderchange(slider1);
+    gmem[G_REQF + myid] = 0;
+  );
+  gmem[G_GAIN + myid] = slider1;
+);
+
+// Mesure de niveau intégrée, porte absolue à -70 LUFS (évaluée par bloc)
+mr = gmem[G_MRESET];
+mr != last_mr ? ( last_mr = mr; isum = 0; icnt = 0; );
+bcnt > 0 ? (
+  ((-0.691 + 10 * log10(bsum / bcnt + 1e-30)) > -70) ? ( isum += bsum; icnt += bcnt; );
+  bsum = 0;
+  bcnt = 0;
+);
+myid > 0 ? (
+  gmem[G_LUFS + myid] = (icnt > 0 ? -0.691 + 10 * log10(isum / icnt) : -200);
+);
+
+// Faut-il que cette instance soit audible ?
+sw = gmem[G_SWITCH];
+sw != last_sw ? ( last_sw = sw; dip_left = dip_len; );
+dip_left > 0 ? (
+  target = 0;
+  dip_left -= samplesblock;
+) : (
+  gmem[G_AUDIO] == 1 ? (target = (myid > 0 && myid == gmem[G_SEL])) : (target = 1);
+);
+
+glin_t = 10 ^ (slider1 / 20);
+
+@sample
+// Mesure (signal d'entrée brut, avant gain)
+xin = spl0;
+yo = p_b0 * xin + pL1; pL1 = p_b1 * xin - p_a1 * yo + pL2; pL2 = p_b2 * xin - p_a2 * yo;
+xin = yo;
+yo = h_b0 * xin + hL1; hL1 = h_b1 * xin - h_a1 * yo + hL2; hL2 = h_b2 * xin - h_a2 * yo;
+kl = yo;
+
+xin = spl1;
+yo = p_b0 * xin + pR1; pR1 = p_b1 * xin - p_a1 * yo + pR2; pR2 = p_b2 * xin - p_a2 * yo;
+xin = yo;
+yo = h_b0 * xin + hR1; hR1 = h_b1 * xin - h_a1 * yo + hR2; hR2 = h_b2 * xin - h_a2 * yo;
+kr = yo;
+
+bsum += kl * kl + kr * kr;
+bcnt += 1;
+
+// Gain + coupure
+glin += (glin_t - glin) * gcoef;
+mute += (target - mute) * mcoef;
+gs = glin * mute;
+spl0 *= gs;
+spl1 *= gs;
+
+@gfx 580 470
+gfx_setfont(1, "Arial", 15);
+gfx_setfont(2, "Arial", 21, 'b');
+gfx_setfont(3, "Arial", 30, 'b');
+gfx_clear = 26 + 26 * 256 + 29 * 65536;
+
+mdown = mouse_cap & 1;
+click = mdown && !last_mdown;
+last_mdown = mdown;
+consumed = 0;
+
+ui = gmem[G_UI];
+ui == 1 ? draw_test() : (ui == 2 ? draw_results() : draw_setup());
+
+time_precise() < msg_until ? (
+  gfx_setfont(1); col(1, 0.8, 0.35, 1);
+  txt(16, gfx_h - 80, #msg);
+);

@@ -103,6 +103,28 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 
 **Limites** : la réverb ou le delay stéréo du solo part dans la rythmique ; une rythmique centrée, ou un solo doublé gauche/droite, sont mal classés. Latence égale à la taille FFT (93 ms à 44,1 kHz en 4096), compensée par REAPER.
 
+### Mixing / Blind A/B Tester (effet JSFX)
+
+Test à l'aveugle entre plusieurs versions d'une même piste, jusqu'à 8 : par exemple trois émulations de 1176 sur trois copies de la même piste. Tu notes ce que tu entends sans savoir de quelle version il s'agit, puis tu obtiens un classement.
+
+Après installation, l'effet apparaît dans la liste des effets sous **JS: grindvince_Blind A/B Tester**. Pas de moteur à installer, pas d'IA. REAPER 6.74 ou plus récent.
+
+**Mise en place**
+- duplique la piste, un traitement différent sur chaque copie, et mets l'effet **en dernier** dans la chaîne FX de chaque copie ;
+- toutes les instances communiquent entre elles : **ouvre n'importe laquelle**, elle sert de télécommande. Pas de piste auxiliaire, pas de routage, les copies vont au master normalement ;
+- pendant le test, chaque instance se coupe elle-même sauf celle tirée au sort : aucun mute ni solo ne s'allume dans REAPER.
+
+**Utilisation**
+1. **Préparation** : lance la lecture. Chaque source s'affiche avec son numéro de piste et son niveau (LUFS intégré, porte à -70), avant et après le réglage **Gain** de l'instance. **Égaliser les niveaux** aligne toutes les sources sur la plus faible (jamais de gain positif) et l'écart restant s'affiche. **Mesure à zéro** relance la mesure. Clic sur une ligne : écouter cette source seule (re-clic : toutes).
+2. **Test** : trois boutons **Bien / Moyen / Nul**. Chaque note coupe le son 0,3 s, **que la source change ou non** (la transition ne trahit rien), puis une source est tirée au hasard, parfois la même. Double-clic ignoré, dernière note annulable.
+3. **Résultats** : classement par note moyenne sur 10, avec le détail Bien / Moyen / Nul et le nombre d'écoutes de chaque source. Clic sur une ligne pour réécouter la source.
+
+**À savoir**
+- pendant le test : aucun solo ni mute REAPER sur les pistes testées, faders et pan identiques (ils agissent après l'effet) ;
+- hors test, l'effet laisse tout passer : si les copies ne sont pas muettes, tu entends leur somme ;
+- pistes stéréo (canaux 1/2) ;
+- si le numéro de piste affiché est décalé d'un cran, mets `TRACK_OFFSET = 0` en tête du code (bouton **Edit** de l'effet).
+
 ### Takes / grindvince_Take active en couleur (prise active bien visible)
 
 Dans les items qui contiennent plusieurs prises, la **prise active** prend la couleur de la piste et toutes les autres passent en **gris**, prises vides comprises : on voit d'un coup d'œil ce qui sera joué. (Une prise vide n'a pas de couleur propre et affiche celle de l'item : l'item passe donc en gris tant qu'il contient une prise vide.) Tout se met à jour en direct : changement de prise active, nouvelle passe d'enregistrement, split, couleur de piste modifiée, changement d'onglet de projet. Si la piste n'a pas de couleur, la prise active garde la sienne.
