@@ -1,9 +1,10 @@
 desc:grindvince_Blind A/B Tester (test à l'aveugle entre pistes)
 tags: utility mixing blind test ab comparison loudness
 author: Vincent (grindvince)
-version: 1.1
+version: 1.2
 link: https://github.com/grindvince/reaper-scripts
 changelog:
+  v1.2 : masque les vu-mètres de la fenêtre de l'effet (ils trahissaient la piste qui joue)
   v1.1 : corrige une erreur de syntaxe (@block) qui empêchait l'effet de fonctionner
   v1.0 : première version : coupure invisible des pistes, tirage au hasard,
          notes Bien / Moyen / Nul, classement final, mesure et égalisation des niveaux
@@ -38,7 +39,7 @@ in_pin:right input
 out_pin:left output
 out_pin:right output
 
-options:gmem=grindvinceBlindAB
+options:gmem=grindvinceBlindAB no_meter
 
 @init
 ext_noinit = 1;
