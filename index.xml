@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="93d2db0fc84ed8117b02c96a2e6b6e1f36222ac1">
+<index version="1" name="grindvince" commit="0c376b90bdfd1d55e9b2b70161005f1f2662283f">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -775,6 +775,12 @@ v1.0 : première version]]></changelog>
         <changelog><![CDATA[v1.0 : première version : coupure invisible des pistes, tirage au hasard,
 notes Bien / Moyen / Nul, classement final, mesure et égalisation des niveaux]]></changelog>
         <source>https://github.com/grindvince/reaper-scripts/raw/93d2db0fc84ed8117b02c96a2e6b6e1f36222ac1/Mixing/grindvince_Blind%20AB%20Tester.jsfx</source>
+      </version>
+      <version name="1.1" author="Vincent (grindvince)" time="2026-12-17T06:17:59Z">
+        <changelog><![CDATA[v1.1 : corrige une erreur de syntaxe (@block) qui empêchait l'effet de fonctionner
+v1.0 : première version : coupure invisible des pistes, tirage au hasard,
+notes Bien / Moyen / Nul, classement final, mesure et égalisation des niveaux]]></changelog>
+        <source>https://github.com/grindvince/reaper-scripts/raw/0c376b90bdfd1d55e9b2b70161005f1f2662283f/Mixing/grindvince_Blind%20AB%20Tester.jsfx</source>
       </version>
     </reapack>
   </category>
