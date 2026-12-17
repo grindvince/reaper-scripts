@@ -363,7 +363,7 @@ def fmt_eta(sec):
     return "%d:%02d" % (sec // 60, sec % 60)
 
 
-def download_verified(urls, dest, size, sha, st):
+def download_verified(urls, dest, size, sha, st, label="modèle 5 pistes"):
     """Télécharge dest depuis la première adresse qui fournit exactement le fichier attendu."""
     import hashlib
     import requests
@@ -405,7 +405,32 @@ def download_verified(urls, dest, size, sha, st):
                 os.remove(part)
             except OSError:
                 pass
-    raise RuntimeError("modèle 5 pistes : téléchargement impossible (%s)" % " ; ".join(errors))
+    raise RuntimeError("%s : téléchargement impossible (%s)" % (label, " ; ".join(errors)))
+
+
+def ensure_verified(path, size, sha, urls, label, st):
+    """Fichier de poids téléchargé et vérifié (SHA-256) une seule fois ; ensuite reconnu par un tampon."""
+    stamp = path + ".ok"
+
+    def stamp_text():
+        s = os.stat(path)
+        return "%d %d %s" % (s.st_size, s.st_mtime_ns, sha)
+
+    ok = False
+    if os.path.isfile(path):
+        try:
+            with open(stamp, encoding="utf-8") as f:
+                ok = f.read().strip() == stamp_text()
+        except OSError:
+            ok = False
+        if not ok and os.path.getsize(path) == size:
+            st.set(stage="Vérification du " + label)
+            ok = sha256_file(path) == sha
+    if not ok:
+        st.set(stage="Téléchargement", progress=0, eta="?")
+        download_verified(urls, path, size, sha, st, label)
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(stamp_text())
 
 
 def ensure_model5(models_dir, st):
@@ -413,27 +438,7 @@ def ensure_model5(models_dir, st):
     import hashlib
     os.makedirs(models_dir, exist_ok=True)
     ckpt = os.path.join(models_dir, M5_CKPT)
-    stamp = ckpt + ".ok"
-
-    def stamp_text():
-        s = os.stat(ckpt)
-        return "%d %d %s" % (s.st_size, s.st_mtime_ns, M5_SHA256)
-
-    ok = False
-    if os.path.isfile(ckpt):
-        try:
-            with open(stamp, encoding="utf-8") as f:
-                ok = f.read().strip() == stamp_text()
-        except OSError:
-            ok = False
-        if not ok and os.path.getsize(ckpt) == M5_SIZE:
-            st.set(stage="Vérification du modèle 5 pistes")
-            ok = sha256_file(ckpt) == M5_SHA256
-    if not ok:
-        st.set(stage="Téléchargement", progress=0, eta="?")
-        download_verified(M5_URLS, ckpt, M5_SIZE, M5_SHA256, st)
-    with open(stamp, "w", encoding="utf-8") as f:
-        f.write(stamp_text())
+    ensure_verified(ckpt, M5_SIZE, M5_SHA256, M5_URLS, "modèle 5 pistes", st)
     data = M5_YAML_TEXT.replace("\n", "\r\n").encode("utf-8")
     if hashlib.sha256(data).hexdigest() != M5_YAML_SHA256:
         raise RuntimeError("configuration du modèle 5 pistes altérée")
@@ -460,6 +465,151 @@ def register_model5(sep):
         return d
 
     sep.list_supported_model_files = patched
+
+
+# Modèle « HTRoFormer » de Sucial (kick, snare, hihat, tom, cymbal, other) : architecture hybride
+# (branche spectrale BS-RoFormer + petit U-Net temporel), que audio-separator ne sait pas charger.
+# Poids et code du modèle sont téléchargés au premier usage depuis Hugging Face, figés sur une version
+# précise du dépôt, et acceptés seulement si leurs empreintes sont les bonnes (SHA-256 des poids,
+# empreinte git de chaque fichier de code). L'auteur en réserve l'usage au non commercial.
+HT_REV = "717af2bab57222c354545bea8772961a4ade345b"
+HT_BASE = "https://huggingface.co/Sucial/drumsep-ht-roformer/resolve/" + HT_REV + "/"
+HT_DIR = "ht_roformer"
+HT_CKPT = "drumsep_ht_roformer.ckpt"
+HT_SIZE = 746878931
+HT_SHA256 = "23e34eaffef9960df0ab7269aa219a80ddbd3acabf68c1cd868337dbe918b96f"
+HT_CODE = [   # (chemin dans le dépôt, taille, empreinte git)
+    ("infer/bs_roformer/__init__.py", 580, "8ff6f879fdd08eb8684685f063a753c050d5afc9"),
+    ("infer/bs_roformer/attend.py", 1292, "589535b97d1e8ae72263a4b0cba2bc7768cb6c60"),
+    ("infer/bs_roformer/bs_roformer.py", 6873, "f0fbfffe8229ecfb09989fc7b0743c9288bdd54a"),
+    ("infer/bs_roformer/ht_roformer.py", 15637, "c83a4634b7ddc05054437a53a11c89e05abfa78f"),
+]
+HT_STEMS = ("kick", "snare", "hihat", "tom", "cymbal", "other")   # ordre de sortie du modèle
+HT_CHUNK = 266240    # 260 x 1024 échantillons (environ 6 s), comme le script d'inférence de l'auteur
+
+
+def git_blob_sha1(data):
+    import hashlib
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def ensure_ht(models_dir, st):
+    """Met en place HTRoFormer (code + poids, vérifiés). Renvoie (fichier des poids, dossier du code)."""
+    import requests
+    base = os.path.join(models_dir, HT_DIR)
+    code = os.path.join(base, "code")
+    for rel, size, oid in HT_CODE:
+        dest = os.path.join(code, *rel.split("/")[1:])          # code/bs_roformer/...
+        try:
+            with open(dest, "rb") as f:
+                if git_blob_sha1(f.read()) == oid:
+                    continue
+        except OSError:
+            pass
+        st.set(stage="Téléchargement du code HTRoFormer")
+        print("Telechargement :", HT_BASE + rel)
+        r = requests.get(HT_BASE + rel, timeout=(20, 60))
+        r.raise_for_status()
+        data = r.content
+        if len(data) != size or git_blob_sha1(data) != oid:
+            raise RuntimeError("HTRoFormer : %s n'est pas la version attendue (empreinte différente)" % rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(data)
+    ckpt = os.path.join(base, HT_CKPT)
+    ensure_verified(ckpt, HT_SIZE, HT_SHA256, [HT_BASE + HT_CKPT], "modèle HTRoFormer", st)
+    return ckpt, code
+
+
+class HTSeparator:
+    """Remplace le Separator d'audio-separator pour HTRoFormer : separate() écrit « <nom>_(<stem>).wav »."""
+
+    def __init__(self, models_dir, out_dir, overlap, st):
+        import torch
+        ckpt, code = ensure_ht(models_dir, st)
+        st.set(stage="Chargement du modèle", progress=0)
+        # le code du modèle se nomme « bs_roformer » : on charge toujours la copie vérifiée
+        for k in [k for k in sys.modules if k == "bs_roformer" or k.startswith("bs_roformer.")]:
+            del sys.modules[k]
+        sys.path.insert(0, code)
+        from bs_roformer.ht_roformer import HybridTransformerRoFormer
+        if torch.cuda.is_available():
+            dev = "cuda"
+        elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+            dev = "mps"
+        else:
+            dev = "cpu"
+        model = HybridTransformerRoFormer()
+        try:
+            sd = torch.load(ckpt, map_location="cpu", weights_only=True)
+        except Exception as e:
+            print("HTRoFormer : chargement restreint impossible (%s) ; fichier verifie par SHA-256, chargement complet" % e)
+            sd = torch.load(ckpt, map_location="cpu", weights_only=False)
+        if isinstance(sd, dict) and isinstance(sd.get("state_dict"), dict):
+            sd = sd["state_dict"]
+        model.load_state_dict(sd)
+        self.torch = torch
+        self.device = torch.device(dev)
+        self.model = model.to(self.device).eval()
+        self.out_dir, self.st = out_dir, st
+        # qualité : Normal = réglage de l'auteur (2 passages par échantillon), Rapide = 1, Max = 4
+        self.overlap = max(1, int(overlap or 4) // 2)
+        print("HTRoFormer :", dev, "- recouvrement", self.overlap)
+
+    def separate(self, path):
+        import numpy as np
+        import soundfile as sf
+        torch = self.torch
+        x, sr = sf.read(path, dtype="float32", always_2d=True)       # déjà à 44,1 kHz
+        nch = x.shape[1]
+        w = x[:, :2] if nch >= 2 else np.repeat(x, 2, axis=1)       # le modèle travaille en stéréo
+        wav = torch.from_numpy(np.ascontiguousarray(w.T))           # (2, T)
+        n = wav.shape[1]
+        size = HT_CHUNK
+        # morceaux de 6 s fondus entre eux (comme le script de l'auteur) ; en Rapide, 10 % de recouvrement
+        step = size // self.overlap if self.overlap >= 2 else size - size // 10
+        fade = min(size // 10, size - step)
+        if n <= size:
+            starts = [0]
+        else:
+            starts = list(range(0, n - size + 1, step))
+            if starts[-1] != n - size:
+                starts.append(n - size)
+        total = max(starts[-1] + size, n)
+        if total > n:
+            wav = torch.nn.functional.pad(wav, (0, total - n))
+        result = torch.zeros(len(HT_STEMS), 2, total)
+        counter = torch.zeros(total)
+        ramp = torch.linspace(0.0, 1.0, fade) if fade > 0 else None
+        t0, last = time.time(), 0.0
+        with torch.inference_mode():
+            for k, s in enumerate(starts):
+                out = self.model(wav[:, s:s + size].unsqueeze(0).to(self.device))[0].float().cpu()   # (6, 2, size)
+                wgt = torch.ones(size)
+                if ramp is not None:
+                    if s > 0:
+                        wgt[:fade] = ramp
+                    if s + size < total:
+                        wgt[-fade:] = ramp.flip(0)
+                result[:, :, s:s + size] += out * wgt
+                counter[s:s + size] += wgt
+                now = time.time()
+                if now - last > 1 or k + 1 == len(starts):
+                    last = now
+                    per = (now - t0) / (k + 1)
+                    self.st.set(progress=int(100 * (k + 1) / len(starts)),
+                                eta=fmt_eta(per * (len(starts) - k - 1)))
+        y = (result / counter.clamp_min(1e-8))[..., :n].numpy()     # (6, 2, T)
+        base = os.path.splitext(os.path.basename(path))[0]
+        files = []
+        for i, stem in enumerate(HT_STEMS):
+            ys = y[i].T
+            if nch == 1:
+                ys = ys.mean(axis=1, keepdims=True)
+            p = os.path.join(self.out_dir, "%s_(%s).wav" % (base, stem))
+            sf.write(p, ys, MODEL_SR, subtype="FLOAT")
+            files.append(p)
+        return files
 
 
 class ConsoleStatus:
@@ -1098,16 +1248,21 @@ def run_batch(job_path):
         os.makedirs(tmp, exist_ok=True)
         clean_dir(tmp)
         st.set(stage="Chargement du modèle", device=detect_device())
-        sep = make_separator(job["models_dir"], tmp, job.get("overlap"))
-        if str(job.get("model") or "6") == "5":
-            ensure_model5(job["models_dir"], st)
-            register_model5(sep)
-            name = M5_CKPT
+        model = str(job.get("model") or "6")
+        if model == "ht":
+            print("Modele : HTRoFormer (Sucial), version", HT_REV)
+            sep = HTSeparator(job["models_dir"], tmp, job.get("overlap"), st)
         else:
-            name = chosen_model(job["models_dir"])
-        print("Modele :", name)
-        st.set(stage="Chargement du modèle", progress=0)
-        sep.load_model(model_filename=name)
+            sep = make_separator(job["models_dir"], tmp, job.get("overlap"))
+            if model == "5":
+                ensure_model5(job["models_dir"], st)
+                register_model5(sep)
+                name = M5_CKPT
+            else:
+                name = chosen_model(job["models_dir"])
+            print("Modele :", name)
+            st.set(stage="Chargement du modèle", progress=0)
+            sep.load_model(model_filename=name)
         for i, t in enumerate(tasks, 1):
             st.set(task=i, stage="Préparation", progress=0, eta="?")
             try:
@@ -2089,7 +2244,12 @@ end
 local jobs, tasks = {}, {}
 local mode = "mic"
 local phase, cur, overlap = "export", 0, 4
-local model_choice = "5"   -- "5" : DrumSep 5 stems (jarredou, par défaut), "6" : DrumSep 6 stems (aufr33 & jarredou)
+local model_choice = "5"   -- "5" : DrumSep 5 stems (jarredou, par défaut), "6" : DrumSep 6 stems (aufr33 & jarredou),
+                           -- "ht" : HTRoFormer (Sucial, à l'essai)
+-- mention ajoutée aux noms des prises et fichiers, pour comparer les modèles sur le même item (le défaut n'en a pas)
+local MODEL_TAG = { ["6"] = " 6 pistes", ht = " HTRoFormer" }
+local MODEL_DL  = { ["5"] = "DrumSep 5 stems : téléchargement unique (438 Mo)",
+                    ht    = "HTRoFormer : téléchargement unique (747 Mo)" }
 local engine_pid, t_launch, last_poll = nil, 0, 0
 local done_count, failures, corrections, clipped, cancelled = 0, {}, {}, {}, false
 local format_txt = ""
@@ -2122,6 +2282,8 @@ local function finish()
   if format_txt ~= "" then lines[#lines + 1] = "Format des nouveaux fichiers : " .. format_txt end
   if model_choice == "6" then
     lines[#lines + 1] = "Modèle : DrumSep 6 stems (aufr33 & jarredou) ; prises et fichiers marqués « 6 pistes »."
+  elseif model_choice == "ht" then
+    lines[#lines + 1] = "Modèle : HTRoFormer (Sucial, usage non commercial) ; prises et fichiers marqués « HTRoFormer »."
   end
   local gated = {}
   for _, j in ipairs(tasks) do
@@ -2270,7 +2432,7 @@ local function update()
     if st.stage == "Séparation" then
       ui.l2 = ("Séparation (%s)... %d %%   (reste environ %s)"):format(st.device or "?", p, st.eta or "?")
     elseif st.stage == "Téléchargement" then
-      ui.l1 = "Premier usage du modèle DrumSep 5 stems : téléchargement unique (438 Mo)"
+      ui.l1 = "Premier usage du modèle " .. (MODEL_DL[model_choice] or MODEL_DL["5"])
       ui.l2 = ("Téléchargement... %d %%   (reste environ %s)"):format(p, st.eta or "?")
     else
       ui.l2 = ("%s...  (%s)"):format(st.stage or "Démarrage", st.device or "?")
@@ -2401,7 +2563,7 @@ local function prepare_job(it, psub, out_dir, reserved)
   it.vol_baked = okp and baked == true
   it.base_name = sanitize(it.tname ~= "" and it.tname or it.takename)
   it.input     = join(WORK, ("in_%03d.wav"):format(#jobs + 1))
-  it.mtag = (model_choice == "6") and " 6 pistes" or ""
+  it.mtag = MODEL_TAG[model_choice] or ""
   local suffix = it.mtag .. ((it.nch == 1) and " (mono)" or "")
   local function path(label)
     return unique_path(join(out_dir, it.base_name .. " - " .. label .. suffix), ".wav", reserved)
@@ -2441,8 +2603,11 @@ end
 local ELEM_MENU  = { "-", "kick", "snare", "toms", "hihat", "ride", "crash", "cymbals" }
 local QUAL_ORDER = { { "rapide", "Rapide" }, { "normal", "Normal" }, { "max", "Max" } }
 local QUAL_HINT  = { rapide = "2 fois plus rapide", normal = "réglage prévu par le modèle", max = "2 fois plus lent" }
-local MODEL_ORDER = { { "5", "DrumSep 5 stems (jarredou)", 204 }, { "6", "DrumSep 6 stems (aufr33 & jarredou)", 266 } }
+-- boutons dans l'ordre : 1 = modèle principal (par défaut), 2 = ancien modèle, 3 = modèle à l'essai
+local MODEL_ORDER = { { "5", "DrumSep 5 stems (jarredou)", 204 }, { "6", "DrumSep 6 stems (aufr33 & jarredou)", 266 },
+                      { "ht", "HTRoFormer (Sucial)", 160 } }
 local M5_FILE = join(MODELS, "drumsep_5stems_mdx23c_jarredou.ckpt")
+local HT_FILE = join(MODELS, "ht_roformer", "drumsep_ht_roformer.ckpt")
 
 local function elem_label(key)
   if key == "-" then return "- ignorer -" end
@@ -2451,10 +2616,10 @@ end
 
 local function settings_dialog(list, with_rows, on_done)
   local q0 = R.GetExtState("DeBleed", "quality")
-  -- le modèle s'ouvre toujours sur DrumSep 5 stems ; le 6 stems se choisit pour un lancement
+  -- le modèle s'ouvre toujours sur DrumSep 5 stems (1er bouton) ; les autres se choisissent pour un lancement
   local st = { quality = QUALITIES[q0] and q0 or "normal", model = "5" }
-  local m5_ready = exists(M5_FILE)
-  local W, ROW_H, TOP = 932, 32, 142
+  local m5_ready, ht_ready = exists(M5_FILE), exists(HT_FILE)
+  local W, ROW_H, TOP = 1080, 32, 142
   local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 234
   local mx, my = R.GetMousePosition()
   gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
@@ -2525,6 +2690,9 @@ local function settings_dialog(list, with_rows, on_done)
     if st.model == "5" then
       text(bx, 48, "kick, caisse claire et toms plus propres", 0.55, 0.55, 0.55)
       text(bx, 65, "ride et crash ensemble" .. (m5_ready and "" or " ; 438 Mo à télécharger"), 0.55, 0.55, 0.55)
+    elseif st.model == "ht" then
+      text(bx, 48, "à l'essai, aucun score publié", 0.55, 0.55, 0.55)
+      text(bx, 65, "ride et crash ensemble" .. (ht_ready and "" or " ; 747 Mo à télécharger"), 0.55, 0.55, 0.55)
     else
       text(bx, 48, "ride et crash séparés", 0.55, 0.55, 0.55)
       text(bx, 65, "kick, caisse claire et toms moins propres", 0.55, 0.55, 0.55)

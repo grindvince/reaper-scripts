@@ -1,8 +1,14 @@
 -- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.17
+-- @version 4.18
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.18 : 3e modèle à l'essai, sur un 3e bouton : HTRoFormer de Sucial (kick, caisse claire, charley, toms,
+--           cymbales et « autre » ; aucun score publié, à juger à l'oreille). Téléchargé au premier usage
+--           (747 Mo) depuis une version figée de son dépôt, accepté seulement si ses empreintes sont les
+--           bonnes ; usage non commercial selon son auteur. Ride et crash ensemble (piste cymbales), comme
+--           le 5 stems ; prises et fichiers marqués « HTRoFormer » pour comparer. Ordre des boutons : DrumSep
+--           5 stems (principal, par défaut) en premier, puis DrumSep 6 stems, puis HTRoFormer
 --   v4.17 : DrumSep 5 stems (jarredou) devient le modèle par défaut : la fenêtre s'ouvre toujours sur lui ;
 --           boutons nommés d'après les modèles (DrumSep 5 stems / DrumSep 6 stems) ; la mention dans les noms
 --           de prises et fichiers passe au 6 stems (« 6 pistes »). Le 5 stems est téléchargé dès
@@ -75,7 +81,8 @@
 --   [main] grindvince_DeBleed overheads.lua
 --   DeBleed/DeBleed_core.lua
 -- @about
---   Deux actions basées sur le modèle IA DrumSep (MDX23C, aufr33 & jarredou) :
+--   Deux actions de séparation IA de la batterie (modèle DrumSep 5 stems par défaut ; DrumSep 6 stems
+--   et HTRoFormer au choix) :
 --
 --   « DeBleed micro batterie (mono) » : pour chaque item sélectionné sur une piste de micro
 --   (kick, snare, toms, HH...), garde UNIQUEMENT l'élément capté par ce micro et l'ajoute comme
