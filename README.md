@@ -121,6 +121,7 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 
 **À savoir**
 - pendant le test : aucun solo ni mute REAPER sur les pistes testées, faders et pan identiques (ils agissent après l'effet) ;
+- pendant le test, ne regarde pas les vu-mètres des pistes (mixer, panneau des pistes) : la piste coupée y apparaît silencieuse. Ceux de la fenêtre de l'effet sont masqués ;
 - hors test, l'effet laisse tout passer : si les copies ne sont pas muettes, tu entends leur somme ;
 - pistes stéréo (canaux 1/2) ;
 - si le numéro de piste affiché est décalé d'un cran, mets `TRACK_OFFSET = 0` en tête du code (bouton **Edit** de l'effet).
