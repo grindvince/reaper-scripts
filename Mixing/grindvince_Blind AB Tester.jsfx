@@ -1,9 +1,11 @@
 desc:grindvince_Blind A/B Tester (test à l'aveugle entre pistes)
 tags: utility mixing blind test ab comparison loudness
 author: Vincent (grindvince)
-version: 1.2
+version: 1.3
 link: https://github.com/grindvince/reaper-scripts
 changelog:
+  v1.3 : fondu enchaîné de 40 ms au lieu de la coupure de 0,3 s ; bascule calée sur la position
+         de lecture, boucles comprises : toutes les pistes changent au même instant
   v1.2 : masque les vu-mètres de la fenêtre de l'effet (ils trahissaient la piste qui joue)
   v1.1 : corrige une erreur de syntaxe (@block) qui empêchait l'effet de fonctionner
   v1.0 : première version : coupure invisible des pistes, tirage au hasard,
@@ -23,8 +25,8 @@ about:
   1. Préparation : lance la lecture. Chaque source s'affiche avec son niveau
      (LUFS intégré, porte à -70). « Égaliser les niveaux » aligne tout le monde
      sur la source la plus faible (réglage Gain de chaque instance).
-  2. Test : Bien / Moyen / Nul. Chaque note coupe le son 0,3 s, que la source
-     change ou non, puis une source est tirée au hasard (parfois la même).
+  2. Test : Bien / Moyen / Nul. Après chaque note, une source est tirée au
+     hasard (parfois la même) et remplace la précédente en fondu enchaîné.
   3. Résultats : classement par note moyenne, clic sur une ligne pour réécouter.
 
   Pendant le test : aucun solo/mute REAPER sur ces pistes, faders et pan
@@ -47,7 +49,10 @@ ext_noinit = 1;
 TRACK_OFFSET = 1;  // mettre 0 si les numéros de piste affichés sont décalés d'un cran
 MAXS = 8;          // nombre maximum de sources
 STALE = 3;         // secondes sans signe de vie avant qu'une source soit considérée absente
-DIP = 0.3;         // durée de la coupure à chaque note (secondes)
+XFADE = 0.04;      // durée du fondu enchaîné entre sources (secondes)
+MARGIN = 0.12;     // la bascule tombe à cette distance après la piste la plus en avance (secondes)
+WINDOW = 1.0;      // au-delà de cet écart de position, on considère qu'il y a eu un bouclage
+TIMEOUT = 1.5;     // sécurité : bascule forcée après ce délai (saut dans la timeline...)
 
 // --- Plan de la mémoire partagée (gmem) ---
 G_UI = 0;          // écran : 0 préparation, 1 test, 2 résultats
@@ -60,6 +65,8 @@ G_POOLN = 6;       // nombre de sources dans le test
 G_LASTS = 7;       // dernière source notée (pour annuler)
 G_LASTSC = 8;      // dernière note donnée
 G_HASUNDO = 9;     // annulation possible
+G_SWAT = 10;       // position de lecture (s) où appliquer la bascule en cours
+G_SWAT_ID = 12;    // numéro de la bascule à laquelle G_SWAT se rapporte
 G_POOL = 20;       // liste des sources du test
 G_OWNER = 100;     // jeton de l'instance propriétaire de chaque numéro
 G_HB = 200;        // dernier signe de vie
@@ -73,6 +80,8 @@ G_NM = 900;        // nombre de "Moyen"
 G_NN = 1000;       // nombre de "Nul"
 G_REQG = 1100;     // gain demandé par la télécommande
 G_REQF = 1200;     // drapeau de demande de gain
+G_POS = 1300;      // position de lecture du dernier bloc calculé par chaque instance
+G_POST = 1400;     // heure de cette position
 
 ORD = 64;          // mémoire locale pour le tri des résultats
 
@@ -149,6 +158,42 @@ function claim(t) local(i, f) (
     gmem[G_REQF + f] = 0;
     myid = f;
   );
+);
+
+// Position de la piste la plus en avance (REAPER calcule les pistes en avance, chacune
+// à son rythme). Si les positions sont de part et d'autre du point de bouclage, les plus
+// petites sont celles qui ont déjà bouclé : ce sont elles les plus en avance.
+function sched_base() local(i, p, lo, hi, b, t) (
+  t = time_precise();
+  lo = 1000000000;
+  hi = -1000000000;
+  i = 1;
+  while (i <= MAXS) (
+    (gmem[G_OWNER + i] != 0 && t - gmem[G_POST + i] < 0.25) ? (
+      p = gmem[G_POS + i];
+      lo = min(lo, p);
+      hi = max(hi, p);
+    );
+    i += 1;
+  );
+  hi < lo ? (
+    b = play_position;
+  ) : (
+    hi - lo > WINDOW ? (
+      b = lo;
+      i = 1;
+      while (i <= MAXS) (
+        (gmem[G_OWNER + i] != 0 && t - gmem[G_POST + i] < 0.25) ? (
+          p = gmem[G_POS + i];
+          p < lo + WINDOW ? (b = max(b, p));
+        );
+        i += 1;
+      );
+    ) : (
+      b = hi;
+    );
+  );
+  b;
 );
 
 // --- Logique du test (appelée depuis l'interface) ---
@@ -362,13 +407,13 @@ function draw_test() local(bw, yy) (
   gfx_setfont(3);
   locked = time_precise() < lock_until;
   locked ? (consumed = 1);   // anti double-clic pendant la bascule
-  button(16, yy, bw, 120, "Bien", 0.18, 0.55, 0.3) ? ( rate(2); lock_until = time_precise() + 0.8; );
-  button(28 + bw, yy, bw, 120, "Moyen", 0.78, 0.52, 0.12) ? ( rate(1); lock_until = time_precise() + 0.8; );
-  button(40 + 2 * bw, yy, bw, 120, "Nul", 0.72, 0.2, 0.18) ? ( rate(0); lock_until = time_precise() + 0.8; );
+  button(16, yy, bw, 120, "Bien", 0.18, 0.55, 0.3) ? ( rate(2); lock_until = time_precise() + 0.6; );
+  button(28 + bw, yy, bw, 120, "Moyen", 0.78, 0.52, 0.12) ? ( rate(1); lock_until = time_precise() + 0.6; );
+  button(40 + 2 * bw, yy, bw, 120, "Nul", 0.72, 0.2, 0.18) ? ( rate(0); lock_until = time_precise() + 0.6; );
   locked ? (consumed = 0);
 
   gfx_setfont(1); col(0.55, 0.55, 0.58, 1);
-  txtc(0, yy + 134, gfx_w, 20, "Chaque note coupe brièvement le son, que la source change ou non.");
+  txtc(0, yy + 134, gfx_w, 20, "Après chaque note : nouvelle source au hasard (parfois la même), en fondu enchaîné.");
 
   yy = gfx_h - 56;
   gmem[G_HASUNDO] ? (
@@ -492,15 +537,19 @@ h_a2 = (1 - kK / kQ + kK * kK) / ka0;
 pL1 = pL2 = hL1 = hL2 = pR1 = pR2 = hR1 = hR2 = 0;
 
 gcoef = 1 - exp(-1 / (0.02 * srate));   // lissage du gain : 20 ms
-mcoef = 1 - exp(-1 / (0.005 * srate));  // fondu de coupure : 5 ms
-dip_len = floor(DIP * srate);
-dip_left = 0;
+xstep = 1 / max(1, XFADE * srate);       // pas du fondu enchaîné (linéaire, courbe en cosinus à la sortie)
 last_sw = gmem[G_SWITCH];
+pend = 0;
+pend_n = -1;
+pend_t = 0;
+cur_audio = gmem[G_AUDIO];               // état appliqué (ne change qu'au moment de la bascule)
+cur_sel = gmem[G_SEL];
 last_mr = gmem[G_MRESET];
 glin = 10 ^ (slider1 / 20);
 glin_t = glin;
 mute = 0;
 target = 0;
+xf = 0;
 next_try = 0;
 next_place = 0;
 trk = -3;
@@ -552,14 +601,43 @@ myid > 0 ? (
 );
 
 // Faut-il que cette instance soit audible ?
-sw = gmem[G_SWITCH];
-sw != last_sw ? ( last_sw = sw; dip_left = dip_len; );
-dip_left > 0 ? (
-  target = 0;
-  dip_left -= samplesblock;
-) : (
-  gmem[G_AUDIO] == 1 ? (target = (myid > 0 && myid == gmem[G_SEL])) : (target = 1);
+// Bascule : appliquée par toutes les instances à la même position de lecture,
+// car REAPER calcule les pistes en avance (render-ahead), chacune à son rythme.
+playing = (play_state == 1 || play_state == 5);
+(myid > 0 && playing) ? (
+  gmem[G_POS + myid] = play_position;
+  gmem[G_POST + myid] = now;
 );
+sw = gmem[G_SWITCH];
+sw != last_sw ? (
+  last_sw = sw;
+  pend = 1;
+  pend_t = now;
+  (playing && gmem[G_SWAT_ID] != sw) ? (
+    gmem[G_SWAT] = sched_base() + MARGIN;
+    gmem[G_SWAT_ID] = sw;
+  );
+);
+pend ? (
+  apply_n = -1;   // -1 : attendre
+  (!playing || gmem[G_SWAT_ID] != sw || now - pend_t > TIMEOUT) ? (
+    apply_n = 0;  // lecture arrêtée ou sécurité : tout de suite
+  ) : (
+    dpos = gmem[G_SWAT] - play_position;
+    dpos >= 0 ? (
+      apply_n = (dpos > WINDOW ? 0 : floor(dpos * srate));
+    ) : (
+      -dpos < WINDOW ? (apply_n = 0);  // juste dépassée : tout de suite ; sinon elle est après le bouclage
+    );
+  );
+  (apply_n >= 0 && apply_n < samplesblock) ? (
+    pend = 0;
+    pend_n = apply_n;
+  );
+);
+
+// Cible selon l'état appliqué (le numéro de l'instance peut changer entre deux bascules)
+target = (cur_audio == 1 ? (myid > 0 && myid == cur_sel) : 1);
 
 glin_t = 10 ^ (slider1 / 20);
 
@@ -580,9 +658,20 @@ kr = yo;
 bsum += kl * kl + kr * kr;
 bcnt += 1;
 
-// Gain + coupure
+// Gain + fondu enchaîné
 glin += (glin_t - glin) * gcoef;
-mute += (target - mute) * mcoef;
+pend_n >= 0 ? (
+  pend_n == 0 ? (
+    cur_audio = gmem[G_AUDIO];
+    cur_sel = gmem[G_SEL];
+    target = (cur_audio == 1 ? (myid > 0 && myid == cur_sel) : 1);
+    pend_n = -1;
+  ) : (
+    pend_n -= 1;
+  );
+);
+xf < target ? (xf = min(target, xf + xstep)) : (xf > target ? (xf = max(target, xf - xstep)));
+mute = 0.5 - 0.5 * cos($pi * xf);
 gs = glin * mute;
 spl0 *= gs;
 spl1 *= gs;

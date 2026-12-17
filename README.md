@@ -116,7 +116,7 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 
 **Utilisation**
 1. **Préparation** : lance la lecture. Chaque source s'affiche avec son numéro de piste et son niveau (LUFS intégré, porte à -70), avant et après le réglage **Gain** de l'instance. **Égaliser les niveaux** aligne toutes les sources sur la plus faible (jamais de gain positif) et l'écart restant s'affiche. **Mesure à zéro** relance la mesure. Clic sur une ligne : écouter cette source seule (re-clic : toutes).
-2. **Test** : trois boutons **Bien / Moyen / Nul**. Chaque note coupe le son 0,3 s, **que la source change ou non** (la transition ne trahit rien), puis une source est tirée au hasard, parfois la même. Double-clic ignoré, dernière note annulable.
+2. **Test** : trois boutons **Bien / Moyen / Nul**. Après chaque note, une source est tirée au hasard (parfois la même) et remplace la précédente en **fondu enchaîné de 40 ms**. La bascule est calée sur la position de lecture : toutes les pistes changent au même instant, sans trou ni superposition. Double-clic ignoré, dernière note annulable.
 3. **Résultats** : classement par note moyenne sur 10, avec le détail Bien / Moyen / Nul et le nombre d'écoutes de chaque source. Clic sur une ligne pour réécouter la source.
 
 **À savoir**
