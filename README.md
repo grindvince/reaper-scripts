@@ -59,6 +59,34 @@ Dans les deux cas :
 
 Windows 10/11 et macOS.
 
+### Drums / grindvince_Drum Quantizer (caler une batterie multipiste, sans time-stretch)
+
+Cale une batterie multipiste sur la grille du projet en déplaçant des tranches (principe de Beat Detective). Rien n'est étiré : la vitesse de lecture ne change jamais, et toutes les pistes sont découpées aux mêmes endroits et déplacées du même nombre d'échantillons, donc la phase entre les micros est conservée.
+
+**Utilisation**
+1. Le tempo du projet doit être celui du clic. Sélectionne les items (ou les pistes) de **toute** la batterie, overheads et room compris, et lance l'action.
+2. Vérifie les pistes de **détection** : kick, caisse claire dessus et toms sont proposés d'après leur nom, les autres suivent. Un clic sur le bouton change la source : *Audio*, *MIDI* (si DeBleed a créé une piste « <piste> - MIDI ») ou *Suit*. Le **seuil** écarte les coups faibles ; le nombre de coups détectés s'affiche au bout de la ligne.
+3. Fais une sélection temporelle, choisis la grille, puis **Caler**. Avance section par section : une grille par section (binaire, ternaire), et un résultat à écouter à chaque fois.
+
+Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'origine. **Restaurer** la remet sur la sélection temporelle (ou partout sans sélection), items recollés compris. Chaque action s'annule d'un seul Ctrl+Z.
+
+**Réglages** (clic droit sur un curseur : valeur par défaut)
+- **Force** : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
+- **Tolérance** : un coup déjà à moins de X ms de la grille n'est pas touché.
+- **Écart max** : au-delà de ce pourcentage d'une case, le coup est jugé douteux ; il suit le coup précédent au lieu d'être calé au hasard.
+- **Humaniser** : écarts au hasard autour de la grille ; **Autre hasard** en tire d'autres. **Placement** : tout le kit devant (-) ou au fond (+) du temps.
+- **Fondu** : longueur des fondus enchaînés. **Marge** : temps laissé intact avant chaque attaque ; le fondu finit toujours avant.
+
+**Raccords.** Quand un coup est retardé, le trou est comblé avec la fin de résonance qui précède ce coup, jamais en prolongeant la tranche d'avant : l'attaque d'origine s'entendrait une deuxième fois.
+
+**À vérifier à l'oreille.** Des marqueurs « DQ? » signalent les coups trop loin de la grille, et ceux où deux fûts frappés ensemble sont écartés de plus de 15 ms (la découpe déplace tout le kit : elle ne peut pas les resserrer). Les tranches d'un même coup sont groupées et leur point d'accroche est sur l'attaque : déplacée à la main, une tranche s'aimante sur le coup. Une retouche est conservée tant que sa section n'est pas recalée.
+
+**Pistes MIDI de DeBleed** : leurs notes suivent le calage, pour que les déclencheurs restent sur les coups. Les pistes « <piste> - Spike » sont prises aussi.
+
+**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
+
+Réglages avancés en tête du script. Pas d'extension requise.
+
 ### Drums / grindvince_Drum Rebuilder (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
 
 Reconstruit une piste MIDI de batterie en piochant dans ta bibliothèque de fichiers MIDI (grooves Toontrack ou compatibles). Chaque mesure de ta piste est comparée, élément par élément (grosse caisse, caisse claire, ghost notes, charleston fermé / ouvert, ride, crashs, toms), aux mesures de la bibliothèque ; les plus proches sont recollées en gardant le **jeu humain** des fichiers : micro-timing, vélocités, ghost notes, ouvertures de charleston (CC4). Il faut l'extension **ReaImGui** ; js_ReaScriptAPI est optionnel (sélecteur de dossier).
