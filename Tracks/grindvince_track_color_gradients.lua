@@ -1,8 +1,9 @@
--- @description grindvince_Palette degrades : un bouton par famille d'instruments pour colorer les pistes en dégradé
--- @version 1.1
+-- @description grindvince_track_color_gradients : un bouton par famille d'instruments pour colorer les pistes en dégradé
+-- @version 1.2
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.2 : renommé (avant : grindvince_Palette degrades) ; couleurs et position de fenêtre conservées
 --   v1.1 : nouvelles couleurs par défaut : effets en bleu ciel azur (#80E5FF → #80CAFF),
 --          synthés en jaune fluo acidulé (#EEFF00 → #BFFF00)
 --   v1.0 : première version : fenêtre à 6 boutons (batterie, basse, guitares, chants, effets, synthés)
@@ -33,8 +34,8 @@ local FAMILLES = {
   { nom = "Synthés",  debut = "#EEFF00", fin = "#BFFF00" },
 }
 
-local TITRE   = "grindvince_Palette degrades"
-local SECTION = "grindvince_PaletteDegrades"
+local TITRE   = "grindvince_track_color_gradients"
+local SECTION = "grindvince_PaletteDegrades"   -- ancien nom gardé exprès : réglages déjà enregistrés
 local COLS, PAD, BH, BARRE = 3, 8, 42, 22
 local AIDE = "Clic : appliquer   ·   Clic droit : changer les couleurs"
 

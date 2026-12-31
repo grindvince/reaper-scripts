@@ -1,8 +1,9 @@
--- @description grindvince_Drum Quantizer : cale une batterie multipiste sur la grille par découpe, sans time-stretch
--- @version 1.2
+-- @description grindvince_auto_beat_detective : cale une batterie multipiste sur la grille par découpe, sans time-stretch
+-- @version 1.3
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.3 : renommé (avant : grindvince_Drum Quantizer) ; réglages conservés, sections déjà calées toujours restaurables
 --   v1.2 : corrige les items vides après « Caler » : les tranches étaient créées en découpant au-delà de la fin du
 --          fichier audio, et REAPER en faisait des prises vides ; chaque tranche est maintenant découpée à sa
 --          vraie place ; en cas de problème, le script annule tout lui-même ; confirmation demandée avant de
@@ -44,8 +45,8 @@ local floor, abs, min, max, huge = math.floor, math.abs, math.min, math.max, mat
 ----------------------------------------------------------------------
 -- CONFIGURATION (modifiable)
 ----------------------------------------------------------------------
-local TITRE   = "grindvince_Drum Quantizer"
-local SECTION = "grindvince_DrumQuantizer"
+local TITRE   = "grindvince_auto_beat_detective"
+local SECTION = "grindvince_DrumQuantizer"   -- ancien nom gardé exprès : réglages déjà enregistrés
 
 local GRILLES = {               -- nom, valeur en noires
   { "1/4", 1 }, { "1/8", 1 / 2 }, { "1/8 T", 1 / 3 }, { "1/16", 1 / 4 }, { "1/16 T", 1 / 6 }, { "1/32", 1 / 8 },
@@ -1279,7 +1280,7 @@ local function appliquer(plan, titre)
   R.PreventUIRefresh(-1)
   R.UpdateArrange()
   R.UpdateTimeline()
-  R.Undo_EndBlock2(0, "Drum Quantizer : " .. titre, -1)
+  R.Undo_EndBlock2(0, "Auto Beat Detective : " .. titre, -1)
   if not ok then                                      -- ne jamais laisser le projet à moitié modifié
     R.Undo_DoUndo2(0)
     error({ txt = "Tout a été annulé, rien n'a changé : " .. tostring(err) .. "." })

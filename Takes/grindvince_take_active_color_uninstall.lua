@@ -1,18 +1,21 @@
 -- @noindex
--- grindvince_Take active en couleur - Desinstaller : arrête le script, retire son démarrage automatique
+-- grindvince_take_active_color_uninstall : arrête le script, retire son démarrage automatique
 -- de Scripts/__startup.lua et rend à chaque prise sa couleur d'origine dans tous les projets ouverts.
 -- Pour un autre projet : l'ouvrir et relancer cette action. Annulable projet par projet (Ctrl+Z).
 -- Les fichiers du paquet se suppriment ensuite avec ReaPack (Browse packages > Uninstall).
--- Fait partie du paquet « grindvince_Take active en couleur ».
+-- Fait partie du paquet « grindvince_take_active_color ».
 
-local TITLE        = "grindvince_Take active en couleur"
+local TITLE        = "grindvince_take_active_color"
 local SECTION      = "ActiveTakeColor"
 local KEY_ORIG     = "P_EXT:ATC_orig"
 local KEY_APPLIED  = "P_EXT:ATC_applied"
 local KEY_IORIG    = "P_EXT:ATC_item_orig"     -- items grisés à cause d'une prise vide (v1.1)
 local KEY_IAPPLIED = "P_EXT:ATC_item_applied"
-local MARK_START   = "-- >>> grindvince_Take active en couleur"
-local MARK_END     = "-- <<< grindvince_Take active en couleur <<<"
+local MARK_START   = "-- >>> grindvince_take_active_color"
+local MARK_END     = "-- <<< grindvince_take_active_color <<<"
+-- Bloc de démarrage écrit sous l'ancien nom du paquet (v1.1 et avant)
+local OLD_START    = "-- >>> grindvince_Take active en couleur"
+local OLD_END      = "-- <<< grindvince_Take active en couleur <<<"
 local LEGACY_START = "-- >>> ActiveTake_Couleur_InactiveGris"
 local LEGACY_END   = "-- <<< ActiveTake_Couleur_InactiveGris <<<"
 local LEGACY_FILES = { "ActiveTake_Couleur_InactiveGris.lua", "ActiveTake_RetourArriere.lua" }
@@ -26,7 +29,7 @@ local function remove_autostart()
   if not f then return false end
   local txt = f:read("a"); f:close()
   local removed = false
-  for _, m in ipairs({ { MARK_START, MARK_END }, { LEGACY_START, LEGACY_END } }) do
+  for _, m in ipairs({ { MARK_START, MARK_END }, { OLD_START, OLD_END }, { LEGACY_START, LEGACY_END } }) do
     while true do
       local s = txt:find(m[1], 1, true)
       local _, e = txt:find(m[2], 1, true)
@@ -104,7 +107,7 @@ local function uninstall()
     "Script arrêté. " .. (removed and "Démarrage automatique retiré." or "Démarrage automatique : déjà retiré.") .. "\n"
     .. takes .. " prise(s) et " .. items .. " item(s) remis à leur couleur d'origine dans " .. projects .. " projet(s) ouvert(s).\n\n"
     .. "Pense à enregistrer. Pour un autre projet : ouvre-le et relance cette action.\n"
-    .. "Pour réactiver : action « " .. TITLE .. " - Installer ».",
+    .. "Pour réactiver : action « " .. TITLE .. "_install ».",
     TITLE, 0)
 end
 

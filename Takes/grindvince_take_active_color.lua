@@ -1,8 +1,10 @@
--- @description grindvince_Take active en couleur : prise active à la couleur de la piste, autres prises en gris
--- @version 1.1
+-- @description grindvince_take_active_color : prise active à la couleur de la piste, autres prises en gris
+-- @version 1.2
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.2 : renommé (avant : grindvince_Take active en couleur) ; relancer une fois l'action « _install » pour
+--          remettre le démarrage automatique sur le nouveau fichier ; couleurs d'origine conservées
 --   v1.1 : les prises vides passent aussi en gris (une prise vide n'a pas de couleur propre et affiche celle
 --          de l'item : l'item prend le gris tant qu'il contient une prise vide ; sa couleur d'origine est
 --          gardée et rendue, aussi par « Desinstaller »)
@@ -11,8 +13,8 @@
 --          marche/arrêt) ; actions « Installer » (démarrage automatique avec REAPER) et « Desinstaller »
 --          (arrêt, démarrage automatique retiré, couleurs d'origine rendues)
 -- @provides
---   [main] grindvince_Take active en couleur - Installer.lua
---   [main] grindvince_Take active en couleur - Desinstaller.lua
+--   [main] grindvince_take_active_color_install.lua
+--   [main] grindvince_take_active_color_uninstall.lua
 -- @about
 --   Dans les items qui contiennent plusieurs prises, la prise active prend la couleur de la piste
 --   et toutes les autres passent en gris : on voit d'un coup d'œil ce qui sera joué.
@@ -23,9 +25,9 @@
 --   - La couleur d'origine de chaque prise est gardée dans le projet : rien n'est perdu.
 --
 --   Actions du paquet :
---   - grindvince_Take active en couleur : le script, marche/arrêt pour la session (bouton de barre d'outils allumé quand il tourne).
---   - ... - Installer : le lance tout de suite et à chaque démarrage de REAPER (Scripts/__startup.lua).
---   - ... - Desinstaller : l'arrête, retire le démarrage automatique et rend leurs couleurs aux prises.
+--   - grindvince_take_active_color : le script, marche/arrêt pour la session (bouton de barre d'outils allumé quand il tourne).
+--   - grindvince_take_active_color_install : le lance tout de suite et à chaque démarrage de REAPER (Scripts/__startup.lua).
+--   - grindvince_take_active_color_uninstall : l'arrête, retire le démarrage automatique et rend leurs couleurs aux prises.
 
 ------------------------------------------------------------------------------------------------
 -- Script d'arrière-plan. Le relancer (action ou bouton) l'arrête.

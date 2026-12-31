@@ -1,8 +1,10 @@
--- @description grindvince_DeBleed : micros de batterie et overheads (séparation IA)
--- @version 4.18
+-- @description grindvince_audio_drum_debleed : micros de batterie et overheads (séparation IA)
+-- @version 4.19
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v4.19 : renommé (avant : grindvince_DeBleed micro batterie (mono) et grindvince_DeBleed overheads) ; désinstaller
+--           d'abord l'ancien paquet dans ReaPack ; moteur, modèles et réglages conservés
 --   v4.18 : 3e modèle à l'essai, sur un 3e bouton : HTRoFormer de Sucial (kick, caisse claire, charley, toms,
 --           cymbales et « autre » ; aucun score publié, à juger à l'oreille). Téléchargé au premier usage
 --           (747 Mo) depuis une version figée de son dépôt, accepté seulement si ses empreintes sont les
@@ -78,13 +80,13 @@
 --   v3.1 : nouvelles prises dans la résolution du projet ; volume, polarité, panoramique et effets de la prise d'origine reportés
 --   v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine, contrôle d'alignement, versions figées
 -- @provides
---   [main] grindvince_DeBleed overheads.lua
+--   [main] grindvince_audio_drum_debleed_overheads.lua
 --   DeBleed/DeBleed_core.lua
 -- @about
 --   Deux actions de séparation IA de la batterie (modèle DrumSep 5 stems par défaut ; DrumSep 6 stems
 --   et HTRoFormer au choix) :
 --
---   « DeBleed micro batterie (mono) » : pour chaque item sélectionné sur une piste de micro
+--   « grindvince_audio_drum_debleed_mics » : pour chaque item sélectionné sur une piste de micro
 --   (kick, snare, toms, HH...), garde UNIQUEMENT l'élément capté par ce micro et l'ajoute comme
 --   NOUVELLE PRISE du même item (touche T pour revenir à l'original). Rendu au choix pour chaque
 --   piste : DeBleed (l'élément isolé par l'IA), Hybride (graves de l'IA + aigus d'origine ouverts
@@ -92,7 +94,7 @@
 --   ou Spike (piste de déclenchement envoyée en sidechain sur les entrées 3/4).
 --   Option MIDI : en plus, une piste MIDI avec une note par coup (vélocité = force du coup).
 --
---   « DeBleed overheads » : pour chaque item sélectionné (overheads, room...), crée sous la piste
+--   « grindvince_audio_drum_debleed_overheads » : pour chaque item sélectionné (overheads, room...), crée sous la piste
 --   des pistes enfants Kick, Snare, Toms, Cymbales et Reste. La piste devient un dossier (ses effets
 --   s'appliquent à la somme) et l'item d'origine est rendu muet. Éléments + Reste = original exact.
 --

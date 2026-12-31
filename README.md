@@ -17,19 +17,38 @@ Tous les scripts et effets de ce dépôt commencent par **`grindvince_`** : tape
 
 Les mises à jour arrivent ensuite par **Extensions → ReaPack → Synchronize packages**.
 
-> **Mise à jour depuis DeBleed 4.0 ou Lead/Rythmique Splitter 1.0** : les fichiers ont été renommés avec le préfixe `grindvince_`. Dans **Browse packages**, désinstalle d'abord les anciens paquets (marqués obsolètes) et clique sur **Apply**, puis installe les nouveaux : les deux versions de DeBleed partagent le même fichier `DeBleed_core.lua`, ReaPack refuserait de les installer en même temps. Les raccourcis ou boutons de barre d'outils liés aux anciennes actions sont à réattribuer. Les réglages de DeBleed et son moteur sont conservés.
+> **Nouveaux noms depuis le 31/12/2026.** ReaPack traite un fichier renommé comme un nouveau paquet : les anciens apparaissent comme obsolètes. À faire une fois, dans cet ordre :
 >
-> **Mise à jour depuis Drum Rebuilder 1.2** : le script s'appelle maintenant `grindvince_midi_drum_rebuilder`. Même démarche : installe le nouveau paquet, désinstalle l'ancien (marqué obsolète), puis réattribue ton raccourci ou ton bouton. Les réglages et l'index de la bibliothèque sont conservés.
+> 1. **Synchronize packages**, puis dans **Browse packages** désinstalle les anciens paquets et clique sur **Apply**. À faire avant d'installer les nouveaux : l'ancien et le nouveau DeBleed partagent le fichier `DeBleed_core.lua`, ReaPack refuserait de les installer ensemble.
+> 2. Redémarre REAPER (l'ancienne version de la prise active en couleur tourne encore en arrière-plan).
+> 3. Installe les nouveaux paquets, puis **Apply**.
+> 4. Lance une fois l'action `grindvince_take_active_color_install` pour remettre son démarrage automatique.
+> 5. Réattribue tes raccourcis et tes boutons de barre d'outils.
+>
+> | Ancien nom | Nouveau nom |
+> |---|---|
+> | grindvince_DeBleed micro batterie (mono) | `grindvince_audio_drum_debleed_mics` |
+> | grindvince_DeBleed overheads | `grindvince_audio_drum_debleed_overheads` |
+> | grindvince_Drum Quantizer | `grindvince_auto_beat_detective` |
+> | grindvince_Drum Rebuilder, grindvince_midi_drum_rebuilder | `grindvince_midi_drum_humanizer` |
+> | grindvince_Take active en couleur | `grindvince_take_active_color` |
+> | grindvince_Take active en couleur - Installer | `grindvince_take_active_color_install` |
+> | grindvince_Take active en couleur - Desinstaller | `grindvince_take_active_color_uninstall` |
+> | grindvince_Palette degrades | `grindvince_track_color_gradients` |
+> | grindvince_Lead/Rythmique Splitter (effet) | `grindvince_guitar_lead_rhythm_splitter` |
+> | grindvince_Blind A/B Tester (effet) | `grindvince_mix_blind_ab_tester` |
+>
+> Les réglages, le moteur de DeBleed et l'index de la bibliothèque de grooves sont conservés. Pour les deux effets, seul le nom affiché change : ils se mettent à jour normalement et les projets qui les utilisent les retrouvent.
 
 > **Paquets retirés le 04/12/2026** : `grindvince_ACE-Step.lua` (ACE-Step, Audio vers MIDI, Assistant mastering), `grindvince_Mastering Chain.jsfx` et `grindvince_Musiciens.lua` ne font plus partie du dépôt. Si tu les avais installés : dans **Browse packages**, désinstalle-les (ils apparaissent comme obsolètes), puis clique sur **Apply**. Leur moteur ne se désinstalle pas avec eux : supprime à la main le dossier `Data/grindvince_AI` du dossier de ressources de REAPER (**Options → Show REAPER resource path**).
 
 ## Scripts
 
-### Drums / DeBleed (micros de batterie et overheads)
+### Drums / grindvince_audio_drum_debleed (micros de batterie et overheads)
 
 Séparation IA de la batterie avec le modèle **DrumSep**. Le paquet installe deux actions :
 
-**grindvince_DeBleed micro batterie (mono)** : retire la repisse des micros de proximité. Pour chaque item sélectionné, le script garde uniquement l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`). Une fenêtre à boutons permet de choisir, pour chaque piste, l'élément, le **rendu** (nouvelle prise ; recliquer sur le rendu actif le désactive) et les **options** Spike et MIDI, indépendantes du rendu et cumulables (par exemple : aucun rendu, seulement Spike et MIDI). Rendus :
+**grindvince_audio_drum_debleed_mics** : retire la repisse des micros de proximité. Pour chaque item sélectionné, le script garde uniquement l'élément capté par le micro (kick, snare, toms, charley, ride, crash, cymbales) et l'ajoute comme **nouvelle prise** du même item. La prise d'origine reste disponible (touche `T`). Une fenêtre à boutons permet de choisir, pour chaque piste, l'élément, le **rendu** (nouvelle prise ; recliquer sur le rendu actif le désactive) et les **options** Spike et MIDI, indépendantes du rendu et cumulables (par exemple : aucun rendu, seulement Spike et MIDI). Rendus :
 
 - **DeBleed** : l'élément isolé par l'IA, seul ;
 - **Hybride** : graves et médiums de l'IA + aigus d'origine, ouverts seulement tant que l'élément isolé a lui-même des aigus (clic du kick, attaque des toms, timbre de la caisse claire) ;
@@ -42,7 +61,7 @@ Options :
 
 Les choix sont mémorisés dans chaque piste du projet ; les réglages de la porte par élément sont en tête de `DeBleed/DeBleed_core.lua` (`GATE_PARAMS`).
 
-**grindvince_DeBleed overheads** : sépare un overhead, un room ou tout micro d'ensemble. Pour chaque item sélectionné, des pistes enfants **Kick, Snare, Toms, Cymbales et Reste** sont créées sous la piste, qui devient un dossier (ses effets s'appliquent à la somme). L'item d'origine est rendu muet. Tous les faders à 0 dB redonnent exactement l'original : la piste **Reste** contient l'ambiance et ce que le modèle n'a pas classé. Si l'action est relancée sur le même item, les résultats s'ajoutent en nouvelles prises dans les pistes existantes.
+**grindvince_audio_drum_debleed_overheads** : sépare un overhead, un room ou tout micro d'ensemble. Pour chaque item sélectionné, des pistes enfants **Kick, Snare, Toms, Cymbales et Reste** sont créées sous la piste, qui devient un dossier (ses effets s'appliquent à la somme). L'item d'origine est rendu muet. Tous les faders à 0 dB redonnent exactement l'original : la piste **Reste** contient l'ambiance et ce que le modèle n'a pas classé. Si l'action est relancée sur le même item, les résultats s'ajoutent en nouvelles prises dans les pistes existantes.
 
 Dans les deux cas :
 - source mono → fichiers mono, source stéréo → fichiers stéréo
@@ -61,7 +80,7 @@ Dans les deux cas :
 
 Windows 10/11 et macOS.
 
-### Drums / grindvince_Drum Quantizer (caler une batterie multipiste, sans time-stretch)
+### Drums / grindvince_auto_beat_detective (caler une batterie multipiste, sans time-stretch)
 
 Cale une batterie multipiste sur la grille du projet en déplaçant des tranches (principe de Beat Detective). Rien n'est étiré : la vitesse de lecture ne change jamais, et toutes les pistes sont découpées aux mêmes endroits et déplacées du même nombre d'échantillons, donc la phase entre les micros est conservée.
 
@@ -91,7 +110,7 @@ Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'ori
 
 Réglages avancés en tête du script. Pas d'extension requise.
 
-### Drums / grindvince_midi_drum_rebuilder (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
+### Drums / grindvince_midi_drum_humanizer (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
 
 Reconstruit une piste MIDI de batterie en piochant dans ta bibliothèque de fichiers MIDI (grooves Toontrack ou compatibles). Chaque mesure de ta piste est comparée, élément par élément (grosse caisse, caisse claire, ghost notes, charleston fermé / ouvert, ride, crashs, toms), aux mesures de la bibliothèque ; les plus proches sont recollées en gardant le **jeu humain** des fichiers : micro-timing, vélocités, ghost notes, ouvertures de charleston (CC4). Il faut l'extension **ReaImGui** ; js_ReaScriptAPI est optionnel (sélecteur de dossier).
 
@@ -116,11 +135,11 @@ Reconstruit une piste MIDI de batterie en piochant dans ta bibliothèque de fich
 
 Pas d'IA, pas de moteur à installer.
 
-### Guitars / Lead-Rythmique Splitter (effet JSFX)
+### Guitars / grindvince_guitar_lead_rhythm_splitter (effet JSFX)
 
 Sépare un stem de guitares stéréo en deux : ce qui est **au centre** (en général le solo) et ce qui est **sur les côtés** (en général les rythmiques doublées gauche/droite). C'est un M/S fait bande de fréquence par bande de fréquence : le masque compare, dans chaque bande, l'énergie centrale et l'énergie latérale lissées dans le temps. **Lead + Rythmique = signal d'origine.**
 
-Après installation, l'effet apparaît dans la liste des effets sous **JS: grindvince_Lead/Rythmique Splitter**. Pas de moteur à installer, pas d'IA.
+Après installation, l'effet apparaît dans la liste des effets sous **JS: grindvince_guitar_lead_rhythm_splitter**. Pas de moteur à installer, pas d'IA.
 
 **Utilisation**
 - à placer sur le **stem guitares** (par exemple le stem « Other » d'une séparation), pas sur le mix complet : batterie, basse et voix, centrées, partiraient dans le lead ;
@@ -136,11 +155,11 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 
 **Limites** : la réverb ou le delay stéréo du solo part dans la rythmique ; une rythmique centrée, ou un solo doublé gauche/droite, sont mal classés. Latence égale à la taille FFT (93 ms à 44,1 kHz en 4096), compensée par REAPER.
 
-### Mixing / Blind A/B Tester (effet JSFX)
+### Mixing / grindvince_mix_blind_ab_tester (effet JSFX)
 
 Test à l'aveugle entre plusieurs versions d'une même piste, jusqu'à 8 : par exemple trois émulations de 1176 sur trois copies de la même piste. Tu notes ce que tu entends sans savoir de quelle version il s'agit, puis tu obtiens un classement.
 
-Après installation, l'effet apparaît dans la liste des effets sous **JS: grindvince_Blind A/B Tester**. Pas de moteur à installer, pas d'IA. REAPER 6.74 ou plus récent.
+Après installation, l'effet apparaît dans la liste des effets sous **JS: grindvince_mix_blind_ab_tester**. Pas de moteur à installer, pas d'IA. REAPER 6.74 ou plus récent.
 
 **Mise en place**
 - duplique la piste, un traitement différent sur chaque copie, et mets l'effet **en dernier** dans la chaîne FX de chaque copie ;
@@ -159,15 +178,15 @@ Après installation, l'effet apparaît dans la liste des effets sous **JS: grind
 - pistes stéréo (canaux 1/2) ;
 - si le numéro de piste affiché est décalé d'un cran, mets `TRACK_OFFSET = 0` en tête du code (bouton **Edit** de l'effet).
 
-### Takes / grindvince_Take active en couleur (prise active bien visible)
+### Takes / grindvince_take_active_color (prise active bien visible)
 
 Dans les items qui contiennent plusieurs prises, la **prise active** prend la couleur de la piste et toutes les autres passent en **gris**, prises vides comprises : on voit d'un coup d'œil ce qui sera joué. (Une prise vide n'a pas de couleur propre et affiche celle de l'item : l'item passe donc en gris tant qu'il contient une prise vide.) Tout se met à jour en direct : changement de prise active, nouvelle passe d'enregistrement, split, couleur de piste modifiée, changement d'onglet de projet. Si la piste n'a pas de couleur, la prise active garde la sienne.
 
 Le paquet installe trois actions :
 
-- **grindvince_Take active en couleur** : le script lui-même, qui tourne en arrière-plan. L'action marche comme un interrupteur pour la session en cours : relancée, elle l'arrête. Sur un bouton de barre d'outils, le bouton s'allume quand le script tourne.
-- **grindvince_Take active en couleur - Installer** : lance le script tout de suite et à chaque démarrage de REAPER. L'action ajoute quelques lignes, entre deux repères, à la fin de `Scripts/__startup.lua` (dossier de ressources de REAPER) ; le reste du fichier n'est pas touché.
-- **grindvince_Take active en couleur - Desinstaller** : arrête le script, retire le démarrage automatique et rend à chaque prise sa couleur d'origine dans tous les projets ouverts (annulable avec Ctrl+Z). Pour un autre projet : l'ouvrir et relancer l'action. Les fichiers se suppriment ensuite avec ReaPack (**Browse packages** → clic droit → **Uninstall**).
+- **grindvince_take_active_color** : le script lui-même, qui tourne en arrière-plan. L'action marche comme un interrupteur pour la session en cours : relancée, elle l'arrête. Sur un bouton de barre d'outils, le bouton s'allume quand le script tourne.
+- **grindvince_take_active_color_install** : lance le script tout de suite et à chaque démarrage de REAPER. L'action ajoute quelques lignes, entre deux repères, à la fin de `Scripts/__startup.lua` (dossier de ressources de REAPER) ; le reste du fichier n'est pas touché.
+- **grindvince_take_active_color_uninstall** : arrête le script, retire le démarrage automatique et rend à chaque prise sa couleur d'origine dans tous les projets ouverts (annulable avec Ctrl+Z). Pour un autre projet : l'ouvrir et relancer l'action. Les fichiers se suppriment ensuite avec ReaPack (**Browse packages** → clic droit → **Uninstall**).
 
 La couleur d'origine de chaque prise (et de chaque item grisé) est gardée dans le projet : rien n'est perdu, elle revient quand la prise redevient active, quand l'item n'a plus de prise vide ou n'a plus qu'une prise. La première fois qu'un projet est ouvert avec le script actif, REAPER le considère comme modifié (les couleurs ont changé) et propose de l'enregistrer.
 
@@ -175,7 +194,7 @@ Réglages en tête du script : `GREY_RGB` (gris des prises inactives) et `ACTIVE
 
 Pas d'extension requise.
 
-### Tracks / grindvince_Palette degrades (couleurs de pistes en dégradé par famille)
+### Tracks / grindvince_track_color_gradients (couleurs de pistes en dégradé par famille)
 
 Une petite fenêtre avec un bouton par famille d'instruments (batterie, basse, guitares, chants, effets, synthés), à la couleur centrale de son dégradé ; une bande en bas de chaque bouton montre le dégradé complet.
 

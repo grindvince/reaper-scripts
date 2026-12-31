@@ -1,8 +1,8 @@
 -- @noindex
 -- DeBleed - cœur partagé (moteur, installation, export, traitement par lot).
 -- Ce fichier n'est pas une action : il est chargé par
---   « grindvince_DeBleed micro batterie (mono).lua »  -> M.run("mic")
---   « grindvince_DeBleed overheads.lua »              -> M.run("overheads")
+--   « grindvince_audio_drum_debleed_mics.lua »       -> M.run("mic")
+--   « grindvince_audio_drum_debleed_overheads.lua »  -> M.run("overheads")
 
 local M = {}
 local R = reaper
@@ -95,7 +95,7 @@ local PYW      = IS_WIN and join(D, "venv", "Scripts", "pythonw.exe") or PY
 -- Moteur Python (écrit dans Data/DeBleed à chaque lancement)
 ---------------------------------------------------------------------------
 local ENGINE_CODE = [==[
-# Moteur DeBleed - généré par le script REAPER "grindvince_DeBleed micro batterie (mono)"
+# Moteur DeBleed - généré par le script REAPER "grindvince_audio_drum_debleed_mics"
 # Séparation DrumSep (MDX23C) via audio-separator, en lot : le modèle n'est chargé qu'une fois.
 # Pour chaque micro : rééchantillonnage en phase linéaire vers 44,1 kHz, séparation,
 # retour à la fréquence d'origine, contrôle d'alignement, mono si la source est mono.
@@ -2622,7 +2622,7 @@ local function settings_dialog(list, with_rows, on_done)
   local W, ROW_H, TOP = 1080, 32, 142
   local H = with_rows and (TOP + 28 + #list * ROW_H + 70) or 234
   local mx, my = R.GetMousePosition()
-  gfx.init(with_rows and "grindvince_DeBleed - micros de batterie" or "grindvince_DeBleed - overheads",
+  gfx.init(with_rows and "grindvince_audio_drum_debleed_mics" or "grindvince_audio_drum_debleed_overheads",
            W, H, 0, math.max(0, mx - W // 2), math.max(0, my - 80))
   local prev_down, closed = true, false
 
@@ -2748,7 +2748,7 @@ local function settings_dialog(list, with_rows, on_done)
           if choice and GM_NOTES[choice] then
             it.sel_note = GM_NOTES[choice][1]
           elseif choice == #GM_NOTES + 1 then
-            local okn, v = R.GetUserInputs("grindvince_DeBleed : note MIDI", 1, "Numéro de note (0 à 127) :", tostring(it.sel_note))
+            local okn, v = R.GetUserInputs("grindvince_audio_drum_debleed : note MIDI", 1, "Numéro de note (0 à 127) :", tostring(it.sel_note))
             local nv = okn and tonumber(v)
             if nv then it.sel_note = math.max(0, math.min(127, math.floor(nv + 0.5))) end
           end
@@ -2785,7 +2785,7 @@ local function start_processing()
       remove_inputs()
     end
   end)
-  gfx.init((mode == "overheads") and "grindvince_DeBleed - overheads" or "grindvince_DeBleed - micros", 600, 104)
+  gfx.init((mode == "overheads") and "grindvince_audio_drum_debleed_overheads" or "grindvince_audio_drum_debleed_mics", 600, 104)
   R.defer(loop)
 end
 
