@@ -75,17 +75,19 @@ Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'ori
 **Réglages** (clic droit sur un curseur : valeur par défaut)
 - **Force** : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
 - **Tolérance** : un coup déjà à moins de X ms de la grille n'est pas touché.
-- **Écart max** : au-delà de ce pourcentage d'une case, le coup est jugé douteux ; il suit le coup précédent au lieu d'être calé au hasard.
+- **Écart max** : un coup qui s'écarte du jeu du moment de plus de ce pourcentage d'une case est jugé douteux ; il suit le coup précédent au lieu d'être calé au hasard.
 - **Humaniser** : écarts au hasard autour de la grille ; **Autre hasard** en tire d'autres. **Placement** : tout le kit devant (-) ou au fond (+) du temps.
 - **Fondu** : longueur des fondus enchaînés. **Marge** : temps laissé intact avant chaque attaque ; le fondu finit toujours avant.
 
+**Suivi du batteur.** Un coup n'est pas envoyé sur la ligne la plus proche : le script suit l'avance ou le retard du batteur au fil du morceau, et en déduit la ligne visée. À 220 BPM une double croche fait 68 ms, une avance de 40 ms suffit sinon à caler la moitié des coups au mauvais endroit. L'avance ou le retard moyen de la section s'affiche dans la fenêtre.
+
 **Raccords.** Quand un coup est retardé, le trou est comblé avec la fin de résonance qui précède ce coup, jamais en prolongeant la tranche d'avant : l'attaque d'origine s'entendrait une deuxième fois.
 
-**À vérifier à l'oreille.** Des marqueurs « DQ? » signalent les coups trop loin de la grille, et ceux où deux fûts frappés ensemble sont écartés de plus de 15 ms (la découpe déplace tout le kit : elle ne peut pas les resserrer). Les tranches d'un même coup sont groupées et leur point d'accroche est sur l'attaque : déplacée à la main, une tranche s'aimante sur le coup. Une retouche est conservée tant que sa section n'est pas recalée.
+**À vérifier à l'oreille.** Des marqueurs « DQ? » signalent les coups douteux, ceux qui sont trop serrés pour bouger autant qu'il faudrait, et ceux où deux fûts frappés ensemble sont écartés de plus de 15 ms (la découpe déplace tout le kit : elle ne peut pas les resserrer). Les tranches d'un même coup sont groupées et leur point d'accroche est sur l'attaque : déplacée à la main, une tranche s'aimante sur le coup. Une retouche est conservée tant que sa section n'est pas recalée.
 
 **Pistes MIDI de DeBleed** : leurs notes suivent le calage, pour que les déclencheurs restent sur les coups. Les pistes « <piste> - Spike » sont prises aussi.
 
-**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
+**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Traite un morceau à la fois plutôt qu'un album entier : chaque coup crée une tranche par piste. Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
 
 Réglages avancés en tête du script. Pas d'extension requise.
 

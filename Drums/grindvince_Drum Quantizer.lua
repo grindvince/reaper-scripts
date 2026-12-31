@@ -1,8 +1,14 @@
 -- @description grindvince_Drum Quantizer : cale une batterie multipiste sur la grille par découpe, sans time-stretch
--- @version 1.0
+-- @version 1.1
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.1 : corrige « 0 coup détecté » : REAPER ne renvoie aucun son quand la lecture part d'une tâche de fond,
+--          elle passe maintenant par la boucle principale ; message clair si une piste ne donne aucun son ;
+--          suivi du batteur : chaque coup est attribué à la grille en suivant l'avance ou le retard du moment,
+--          au lieu de la ligne la plus proche (l'avance ou le retard moyen s'affiche) ;
+--          caler une section ne touche plus à la fin de la section voisine ;
+--          un coup trop serré bouge autant que le raccord le permet et reçoit un marqueur
 --   v1.0 : première version : détection des coups sur les micros de proximité ou sur les pistes MIDI de DeBleed,
 --          découpe de toutes les pistes aux mêmes endroits, calage réglable (force, tolérance, humanisation,
 --          placement), raccords sans double attaque, coups douteux laissés en place et marqués,
@@ -19,7 +25,8 @@
 --
 --   - Force : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
 --   - Tolérance : les coups déjà à moins de X ms de la grille ne sont pas touchés.
---   - Écart max : au-delà, le coup est jugé douteux. Il suit le coup précédent et reçoit un marqueur « DQ? ».
+--   - Écart max : le script suit l'avance ou le retard du batteur. Un coup qui s'en écarte de plus de X % d'une
+--     case est jugé douteux : il suit le coup précédent et reçoit un marqueur « DQ? ».
 --   - Humaniser / Placement : petits écarts au hasard autour de la grille / jeu devant ou au fond du temps.
 --   - Raccords : le fondu enchaîné finit avant l'attaque. Un trou est comblé avec la fin de résonance qui
 --     précède le coup déplacé, jamais en prolongeant la tranche d'avant (l'attaque d'origine s'entendrait).
@@ -47,7 +54,20 @@ local ECART_MIN    = 0.025      -- s, écart minimal entre deux coups d'une mêm
 local GROUPE_MAX   = 0.030      -- s, coups de fûts différents aussi proches = un seul coup (kick + caisse claire)
 local ECART_FUTS   = 0.015      -- s, fûts d'un même coup plus écartés que ça : signalés (la découpe ne peut pas les resserrer)
 local COURBE_FONDU = 1          -- 0 = linéaire, 1 = puissance constante
-local MARGE        = 0.6        -- s, analyse avant et après la section
+local MARGE        = 2.5        -- s, analyse avant et après la section (donne le contexte au suivi du batteur)
+local VOISIN       = 0.6        -- s, au plus loin après la section, le coup où le calage s'arrête
+-- Suivi du batteur : chaque coup est attribué à une ligne de grille en suivant son avance ou son retard du moment,
+-- pas à la ligne la plus proche (à 220 BPM une double croche fait 68 ms, une avance de 40 ms suffit à se tromper).
+local SUIVI = {
+  portee = 0.110,                -- s, avance ou retard maximal recherché
+  gigue  = 0.012,                -- s, imprécision normale d'un coup à l'autre
+  derive = 0.018,                -- s par racine de seconde, vitesse à laquelle l'avance ou le retard évolue
+  moyen  = 0.040,                -- s, dispersion autour de l'avance moyenne de la section
+  meme   = 6,                    -- coût de deux coups sur la même ligne
+  rang   = { 0, 0.8, 1.0, 2.2, 3.6 },   -- coût d'une ligne : noire, croche, triolet, double, plus fin
+  sur    = 1.0,                  -- en dessous, deux lignes sont presque aussi plausibles : coup douteux
+}
+local APRES_COUP   = 0.025      -- s, toujours gardées après un coup : son attaque arrive ~10 ms plus tard dans la room
 local MEME_COUPE   = 0.015      -- s, une coupe existante aussi proche d'une nouvelle est la même (marge changée)
 local DECALAGE_MAX = 0.3        -- s, au-delà un item a été déplacé à la main : il est traité comme un nouvel item
 local PREFIXE_MARQ = "DQ?"      -- marqueurs des coups douteux
@@ -56,7 +76,7 @@ local PREFIXE_MARQ = "DQ?"      -- marqueurs des coups douteux
 -- RÉGLAGES (mémorisés)
 ----------------------------------------------------------------------
 local DEFAUTS = {
-  grille = 4, force = 100, tol = 3, ecart = 35, hum = 0, place = 0, fondu = 5, marge = 5,
+  grille = 4, force = 100, tol = 3, ecart_max = 50, hum = 0, place = 0, fondu = 5, marge = 5,
   marq = 1, group = 1, midi = 1, graine = 1,
 }
 local S = {}
@@ -193,7 +213,7 @@ local function prendre_selection()
     if genre and not (genre == "midi" and vues[tr] == "attachée") then
       local nom = nom_piste(tr)
       local l = { piste = tr, nom = nom, genre = genre, midi = genre == "midi" and tr or midi_de[tr],
-                  role = nom:find(" - Spike$") and "autre" or role_piste(nom), caches = {} }
+                  role = nom:find(" - Spike$") and "autre" or role_piste(nom), zones = {} }
       l.seuil = SEUIL_DEFAUT[l.role] or -24
       l.det = "non"
       lignes[#lignes + 1] = l
@@ -230,19 +250,20 @@ local function lire_etat(item)
   if not ok or v == "" then return nil end
   local c = {}
   for x in v:gmatch("[^|]+") do c[#c + 1] = x end
-  if c[1] ~= "1" or #c < 15 then return nil end
+  if c[1] ~= "2" or #c < 16 then return nil end
   local n = {}
-  for i = 3, 15 do n[i] = tonumber(c[i]) end
+  for i = 3, 16 do n[i] = tonumber(c[i]) end
   return { id = c[2], ancre = n[3], rs = n[4], re = n[5], grp = n[6], fi = n[7], fia = n[8], fis = n[9],
-           fo = n[10], foa = n[11], fos = n[12], o = n[13], coup = n[14], fondu = n[15] }   -- o = nil : tête
+           fo = n[10], foa = n[11], fos = n[12], o = n[13], coup = n[14], fondu = n[15], cible = n[16] }   -- o = nil : tête
 end
 
 local function ecrire_etat(p)
   local r = p.rac
   local function f(x) return ("%.12g"):format(x) end
-  R.GetSetMediaItemInfo_String(p.item, ITEM_KEY, table.concat({ "1", r.id, ("%.12f"):format(r.ancre),
+  R.GetSetMediaItemInfo_String(p.item, ITEM_KEY, table.concat({ "2", r.id, ("%.12f"):format(r.ancre),
     ("%.12f"):format(r.rs), ("%.12f"):format(r.re), f(r.grp), f(r.fi), f(r.fia), f(r.fis), f(r.fo), f(r.foa), f(r.fos),
-    p.tete and "H" or ("%.12f"):format(p.o), p.coup and ("%.12f"):format(p.coup) or "H", f(p.fondu or 0) }, "|"), true)
+    p.tete and "H" or ("%.12f"):format(p.o), p.coup and ("%.12f"):format(p.coup) or "H", f(p.fondu or 0),
+    p.cible and ("%.12f"):format(p.cible) or "H" }, "|"), true)
 end
 
 local function freq_source(take)
@@ -284,10 +305,10 @@ local function lire_piste(tr)
       if e then
         p.d = ancre - e.ancre
         if abs(p.d) < 1e-7 then p.d = 0 end
-        p.o, p.coup, p.fondu = e.o, e.coup, e.fondu
+        p.o, p.coup, p.fondu, p.cible = e.o, e.coup, e.fondu, e.cible
         local r = par_id[e.id]
         if not r then
-          r = e; r.pieces = {}; r.o, r.coup, r.fondu = nil, nil, nil
+          r = e; r.pieces = {}; r.o, r.coup, r.fondu, r.cible = nil, nil, nil, nil
           par_id[e.id] = r; racines[#racines + 1] = r
         end
         p.rac = r
@@ -319,8 +340,8 @@ local function lire_piste(tr)
       local deb = p.pos - p.d
       if prec then
         local fin = prec.pos + prec.len - prec.d
-        if not p.o or abs(p.o - (prec.o or r.rs)) < 1e-7 then p.o, p.coup = deb, nil end   -- recoupée à la main
-        if p.o - fin > 0.05 then
+        if not p.o or abs(p.o - (prec.o or r.rs)) < 1e-7 then p.o, p.coup, p.cible = deb, nil, nil end   -- recoupée à la main
+        if p.o + min(0, p.d - prec.d) - fin > 0.05 then
           local r2 = {}
           for kk, v in pairs(r) do r2[kk] = v end
           r2.id, r2.pieces, r2.rs, r.re = r.id .. "t" .. floor(deb * 1000), {}, deb, fin
@@ -331,15 +352,15 @@ local function lire_piste(tr)
         end
       else
         p.tete = true
-        if p.o or abs(deb - r.rs) > 0.05 then r.rs = deb end      -- le début a été retaillé
-        p.o, p.coup = r.rs, nil
+        if p.o or abs(deb - r.rs) > 0.25 then r.rs = deb end      -- le début a été retaillé
+        p.o, p.coup, p.cible = r.rs, nil, nil
       end
       garde[#garde + 1] = p
       prec = p
     end
     r.pieces = garde
     local fin = prec.pos + prec.len - prec.d
-    if abs(fin - r.re) > 0.05 then r.re = fin end
+    if abs(fin - r.re) > 0.25 then r.re = fin end
     for _, p in ipairs(garde) do toutes[#toutes + 1] = p end
     k = k + 1
   end
@@ -372,18 +393,46 @@ end
 ----------------------------------------------------------------------
 -- DÉTECTION SUR L'AUDIO
 ----------------------------------------------------------------------
-local function coef_passe_haut(fc, sr)
-  local w = 2 * math.pi * min(fc, 0.45 * sr) / sr
-  local c, al = math.cos(w), math.sin(w) / (2 * 0.70710678)
-  local a0 = 1 + al
-  return (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0
-end
-
 local function canaux(take)
   local cm = R.GetMediaItemTakeInfo_Value(take, "I_CHANMODE")
   if cm >= 2 and cm <= 66 then return 1 end
   local n = R.GetMediaSourceNumChannels(R.GetMediaItemTake_Source(take))
   return n <= 1 and 1 or 2
+end
+
+-- L'analyse tourne dans une coroutine pour garder la fenêtre vivante, mais GetAudioAccessorSamples n'y renvoie
+-- rien (tampon vide). Tout appel à REAPER est donc confié à la boucle principale : hors(f) lui passe f et
+-- attend le résultat. Hors coroutine, f est simplement appelée.
+local function hors(f)
+  if not coroutine.isyieldable() then return f() end
+  local r = table.pack(coroutine.yield(f))
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+
+local function lire_audio(acc, sr, nch, t, n, buf)
+  return hors(function()
+    buf.clear()
+    R.GetAudioAccessorSamples(acc, sr, nch, t, n, buf)
+    return buf.table(1, n * nch)
+  end)
+end
+
+local function ouvrir_audio(take, taille)          -- accès, fréquence, canaux, début, tampon
+  return hors(function()
+    local sr, nch = freq_source(take), canaux(take)
+    local acc = R.CreateTakeAudioAccessor(take)
+    return acc, sr, nch, R.GetAudioAccessorStartTime(acc), R.new_array(taille(sr) * nch)
+  end)
+end
+
+local function fermer_audio(acc) hors(function() R.DestroyAudioAccessor(acc) end) end
+
+local function coef_passe_haut(fc, sr)
+  local w = 2 * math.pi * min(fc, 0.45 * sr) / sr
+  local c, al = math.cos(w), math.sin(w) / (2 * 0.70710678)
+  local a0 = 1 + al
+  return (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0
 end
 
 local function signature(tranches, a, b)          -- change si l'audio de la zone n'est plus le même
@@ -400,53 +449,90 @@ local function signature(tranches, a, b)          -- change si l'audio de la zon
   return table.concat(s, ";")
 end
 
-local function cache_valable(l, a, b)
-  local sig
-  for _, c in ipairs(l.caches) do
-    if c.a <= a + 1e-6 and c.b >= b - 1e-6 then
-      sig = lire_piste(l.piste)
-      if signature(sig, c.a, c.b) == c.sig then return c end
+-- Zones déjà analysées et toujours valables (l'audio n'a pas changé)
+local function zones_valables(l)
+  local tranches, res = lire_piste(l.piste), {}
+  for _, z in ipairs(l.zones) do
+    if signature(tranches, z.a, z.b) == z.sig then res[#res + 1] = z end
+  end
+  table.sort(res, function(x, y) return x.a < y.a end)
+  l.zones = res
+  return res, tranches
+end
+
+local function trous(zones, a, b)                  -- parties de a..b sans analyse
+  local res, x = {}, a
+  for _, z in ipairs(zones) do
+    if z.b > x and z.a < b then
+      if z.a > x + 0.001 then res[#res + 1] = { x, z.a } end
+      x = max(x, z.b)
     end
   end
+  if x < b - 0.001 then res[#res + 1] = { x, b } end
+  return res
+end
+
+local function audio_decale(tranches, a, b)        -- la zone (temps d'origine) contient-elle des tranches déplacées ?
+  for _, p in ipairs(tranches) do
+    local deb = p.pos - p.d
+    if p.d ~= 0 and deb < b and deb + p.len > a then return true end
+  end
+end
+
+-- Coups d'une piste audio : zones réunies, niveaux par rapport aux coups forts de la piste
+local function coups_audio(l)
+  local cands = {}
+  for _, z in ipairs(zones_valables(l)) do for _, c in ipairs(z.cands) do cands[#cands + 1] = c end end
+  local function reference(cle)
+    local niv = {}
+    for _, c in ipairs(cands) do if c[cle] then niv[#niv + 1] = c[cle] end end
+    table.sort(niv)
+    return niv[max(1, math.ceil(#niv * 0.95))] or 0
+  end
+  local r1, r2 = reference("db1"), reference("db2")
+  for _, c in ipairs(cands) do c.rel = max(c.db1 and c.db1 - r1 or -200, c.db2 and c.db2 - r2 or -200) end
+  return cands
 end
 
 -- Analyse d'une piste entre a et b (temps d'origine, tranches non décalées). Deux bandes : tout le fût
 -- (au-dessus de PASSE_HAUT) et l'attaque seule (au-dessus de PASSE_HAUT_ATTAQUE), qui ressort même quand le
 -- coup tombe dans la résonance du précédent (roulements de toms, double grosse caisse).
-local function analyser(l, a, b, avance)
-  local tranches = lire_piste(l.piste)
+local function analyser(l, za, zb, avance)
+  local a, b = za - 0.05, zb + 0.05
   local PAS = 0.0005
   local n_pas = floor((b - a) / PAS) + 1
   local E1, E2 = {}, {}
   for i = 1, n_pas do E1[i], E2[i] = 0, 0 end
-  local morceaux = {}
-  local voies = R.GetMediaTrackInfo_Value(l.piste, "I_FREEMODE") == 2      -- piste à voies fixes (REAPER 7)
-  for _, p in ipairs(tranches) do
-    local oa, ob = max(a, p.pos), min(b, p.pos + p.len)
-    local joue = R.GetMediaItemInfo_Value(p.item, "B_MUTE") ~= 1
-                 and not (voies and R.GetMediaItemInfo_Value(p.item, "C_LANEPLAYS") == 0)
-    if joue and ob - oa > 0.002 then morceaux[#morceaux + 1] = { p = p, oa = oa, ob = ob, tk = R.GetActiveTake(p.item) } end
+  local tranches, morceaux = hors(function()
+    local tranches, morceaux = lire_piste(l.piste), {}
+    local voies = R.GetMediaTrackInfo_Value(l.piste, "I_FREEMODE") == 2      -- piste à voies fixes (REAPER 7)
+    for _, p in ipairs(tranches) do
+      local oa, ob = max(a, p.pos), min(b, p.pos + p.len)
+      local joue = R.GetMediaItemInfo_Value(p.item, "B_MUTE") ~= 1
+                   and not (voies and R.GetMediaItemInfo_Value(p.item, "C_LANEPLAYS") == 0)
+      if joue and p.d == 0 and ob - oa > 0.002 then morceaux[#morceaux + 1] = { p = p, oa = oa, ob = ob, tk = R.GetActiveTake(p.item) } end
+    end
+    table.sort(morceaux, function(x, y) return x.oa < y.oa end)
+    return tranches, morceaux
+  end)
+  if #morceaux == 0 then
+    error({ txt = "« " .. l.nom .. " » : aucun item audio qui joue dans la section (items muets ?). Choisis une autre piste." })
   end
 
-  table.sort(morceaux, function(x, y) return x.oa < y.oa end)
-
   -- 1er passage : énergie de chaque bande par pas de 0,5 ms
+  local BLOC, son = 32768, false
   for im, m in ipairs(morceaux) do
-    local sr, nch = freq_source(m.tk), canaux(m.tk)
+    local acc, sr, nch, t0, buf = ouvrir_audio(m.tk, function() return BLOC end)
+    t0 = t0 + (m.oa - m.p.pos)
     local b0, b1, b2, a1, a2 = coef_passe_haut(PASSE_HAUT, sr)
     local c0, c1, c2, d1, d2 = coef_passe_haut(PASSE_HAUT_ATTAQUE, sr)
     local x1, x2, y1, y2, z1, z2 = 0, 0, 0, 0, 0, 0
-    local acc = R.CreateTakeAudioAccessor(m.tk)
-    local t0 = R.GetAudioAccessorStartTime(acc) + (m.oa - m.p.pos)
-    local total, fait, BLOC = floor((m.ob - m.oa) * sr), 0, 32768
-    local buf = R.new_array(BLOC * nch)
+    local total, fait = floor((m.ob - m.oa) * sr), 0
     local par_pas = 1 / (sr * PAS)
     local dec = (m.oa - a) / PAS + 1
     while fait < total do
       local n = min(BLOC, total - fait)
-      buf.clear()
-      R.GetAudioAccessorSamples(acc, sr, nch, t0 + fait / sr, n, buf)
-      local t = buf.table(1, n * nch)
+      local t = lire_audio(acc, sr, nch, t0 + fait / sr, n, buf)
       local j = 1
       for k = 0, n - 1 do
         local x = t[j]
@@ -460,9 +546,13 @@ local function analyser(l, a, b, avance)
         if e then E1[i] = e + y * y; E2[i] = E2[i] + z * z end
       end
       fait = fait + n
+      son = son or y1 ~= 0 or y2 ~= 0
       if avance then avance((im - 1 + fait / total) / #morceaux * 0.9) end
     end
-    R.DestroyAudioAccessor(acc)
+    fermer_audio(acc)
+  end
+  if not son then
+    error({ txt = "« " .. l.nom .. " » : REAPER ne renvoie aucun son dans la section (fichier hors ligne ou piste vide ?)." })
   end
 
   -- montées : crête des 3 ms qui suivent contre crête des 22 ms qui précèdent (plus long que les battements
@@ -488,7 +578,7 @@ local function analyser(l, a, b, avance)
 
   -- 2e passage : départ précis à l'échantillon et niveau de chaque coup
   local cands, im, ouvert = {}, 1, nil
-  local function fermer() if ouvert then R.DestroyAudioAccessor(ouvert.acc) ouvert = nil end end
+  local function fermer() if ouvert then fermer_audio(ouvert.acc) ouvert = nil end end
   for _, ip in ipairs(debuts) do
     local t = a + (ip - 1) * PAS
     while morceaux[im + 1] and t >= morceaux[im + 1].oa - 0.003 do im = im + 1 end
@@ -496,15 +586,13 @@ local function analyser(l, a, b, avance)
     if m then
       if not ouvert or ouvert.m ~= m then
         fermer()
-        local sr, nch = freq_source(m.tk), canaux(m.tk)
-        ouvert = { m = m, sr = sr, nch = nch, acc = R.CreateTakeAudioAccessor(m.tk), buf = R.new_array(floor(0.05 * sr) * nch),
+        local acc, sr, nch, t0, buf = ouvrir_audio(m.tk, function(f) return floor(0.05 * f) end)
+        ouvert = { m = m, sr = sr, nch = nch, acc = acc, t0 = t0, buf = buf,
                    { coef_passe_haut(PASSE_HAUT, sr) }, { coef_passe_haut(PASSE_HAUT_ATTAQUE, sr) } }
       end
       local sr, nch = ouvert.sr, ouvert.nch
       local td, n = t - 0.025, floor(0.043 * sr)
-      ouvert.buf.clear()
-      R.GetAudioAccessorSamples(ouvert.acc, sr, nch, R.GetAudioAccessorStartTime(ouvert.acc) + td - m.p.pos, n, ouvert.buf)
-      local s = ouvert.buf.table(1, n * nch)
+      local s = lire_audio(ouvert.acc, sr, nch, ouvert.t0 + td - m.p.pos, n, ouvert.buf)
       local function filtrer(c)
         local x1, x2, y1, y2, v = 0, 0, 0, 0, {}
         for k = 0, n - 1 do
@@ -556,16 +644,9 @@ local function analyser(l, a, b, avance)
     end
   end
   fermer()
-  -- niveaux par rapport aux coups forts de la piste
-  local function reference(cle)
-    local niv = {}
-    for _, c in ipairs(cands) do if c[cle] then niv[#niv + 1] = c[cle] end end
-    table.sort(niv)
-    return niv[max(1, math.ceil(#niv * 0.95))] or 0
-  end
-  local r1, r2 = reference("db1"), reference("db2")
-  for _, c in ipairs(cands) do c.rel = max(c.db1 and c.db1 - r1 or -200, c.db2 and c.db2 - r2 or -200) end
-  l.caches[#l.caches + 1] = { a = a, b = b, sig = signature(tranches, a, b), cands = cands }
+  local dedans = {}
+  for _, c in ipairs(cands) do if c.t >= za and c.t < zb then dedans[#dedans + 1] = c end end
+  l.zones[#l.zones + 1] = { a = za, b = zb, sig = hors(function() return signature(tranches, za, zb) end), cands = dedans }
   if avance then avance(1) end
 end
 
@@ -603,12 +684,130 @@ end
 ----------------------------------------------------------------------
 -- PLAN : quels coups bougent, et de combien
 ----------------------------------------------------------------------
-local function aimant(t, div)                  -- ligne de grille la plus proche, longueur d'une case
+local function longueur_case(t, div)
   local qn = R.TimeMap2_timeToQN(0, t)
-  local _, deb, fin = R.TimeMap_QNToMeasures(0, qn)
-  local q = min(deb + floor((qn - deb) / div + 0.5) * div, fin)
-  local tg = R.TimeMap2_QNToTime(0, q)
-  return tg, R.TimeMap2_QNToTime(0, q + div) - tg
+  return R.TimeMap2_QNToTime(0, qn + div) - t
+end
+
+local function rang(x)                         -- importance rythmique d'une ligne, x en noires depuis le début de mesure
+  local function entier(v) return abs(v - floor(v + 0.5)) < 1e-3 end
+  local r = SUIVI.rang
+  return entier(x) and r[1] or entier(2 * x) and r[2] or entier(3 * x) and r[3] or (entier(4 * x) or entier(6 * x)) and r[4] or r[5]
+end
+
+-- Attribue une ligne de grille à chaque coup : la suite de lignes la plus plausible (Viterbi) sachant que
+-- l'avance ou le retard du batteur évolue lentement. Remplit cible, case, dev, tend (tendance) et sur (netteté).
+local memo_suivi
+local function suivre(coups, div)
+  local n = #coups
+  if n == 0 then return end
+  local h = 0
+  for i, c in ipairs(coups) do h = (h * 31 + floor(c.ref * 1e5)) % 1000000007 end
+  local cle = n .. ";" .. div .. ";" .. h .. ";" .. R.GetProjectStateChangeCount(0)
+  if memo_suivi and memo_suivi.cle == cle then
+    for i, c in ipairs(coups) do for k, v in pairs(memo_suivi[i]) do c[k] = v end end
+    return
+  end
+  -- lignes possibles pour chaque coup
+  local etats = {}
+  for i, c in ipairs(coups) do
+    local qn = R.TimeMap2_timeToQN(0, c.ref)
+    local _, deb, fin = R.TimeMap_QNToMeasures(0, qn)
+    local k0 = floor((qn - deb) / div + 0.5)
+    local t0 = R.TimeMap2_QNToTime(0, deb + k0 * div)
+    c.case = R.TimeMap2_QNToTime(0, deb + (k0 + 1) * div) - t0
+    local lim = max(SUIVI.portee, 0.55 * c.case)
+    local l, large = {}, math.ceil(lim / c.case)
+    for k = k0 - large, k0 + large do
+      local q = deb + k * div
+      local _, d2 = R.TimeMap_QNToMeasures(0, q + 1e-6)
+      if q >= fin - 1e-6 and k > k0 then              -- après la barre, la grille repart de la nouvelle mesure
+        q = d2 + floor((q - d2) / div + 0.5) * div
+      end
+      local t = R.TimeMap2_QNToTime(0, q)
+      if t >= 0 and abs(c.ref - t) <= lim then l[#l + 1] = { t = t, o = c.ref - t, r = rang(q - d2) } end
+    end
+    if #l == 0 then l[1] = { t = t0, o = c.ref - t0, r = 0 } end
+    etats[i] = l
+  end
+  local v0, vd, vm = 2 * SUIVI.gigue ^ 2, SUIVI.derive ^ 2, 2 * SUIVI.moyen ^ 2
+  local function passage(p, q, v)                      -- coût entre deux coups voisins
+    local dt = q.t - p.t
+    if dt < -1e-4 then return 1e6 end
+    local x = min(12, (q.o - p.o) ^ 2 / v)
+    return dt < 1e-4 and x + SUIVI.meme or x
+  end
+  local function variance(i) return 2 * (v0 + vd * min(4, coups[i].ref - coups[i - 1].ref)) end
+  local function parcourir(mu)
+    local F, ret = {}, {}
+    for i, l in ipairs(etats) do
+      local f, b = {}, {}
+      local v = i > 1 and variance(i)
+      for a, s in ipairs(l) do
+        local best, ib = 0, 1
+        if i > 1 then
+          best = huge
+          for k, p in ipairs(etats[i - 1]) do
+            local x = F[i - 1][k] + passage(p, s, v)
+            if x < best then best, ib = x, k end
+          end
+        end
+        f[a], b[a] = best + s.r + (s.o - mu) ^ 2 / vm, ib
+      end
+      F[i], ret[i] = f, b
+    end
+    local j, cout = 1, huge
+    for a, x in ipairs(F[n]) do if x < cout then j, cout = a, x end end
+    local choix = {}
+    for i = n, 1, -1 do choix[i] = j; j = ret[i][j] end
+    return choix, cout, F
+  end
+  local function mediane(t)
+    table.sort(t)
+    return t[(#t + 1) // 2]
+  end
+  local meilleur
+  for _, depart in ipairs({ 0, -0.03, 0.03, -0.06, 0.06 }) do
+    local mu, choix, cout, F = depart, nil, nil, nil
+    for _ = 1, 3 do
+      choix, cout, F = parcourir(mu)
+      local o = {}
+      for i, j in ipairs(choix) do o[i] = etats[i][j].o end
+      local m = mediane(o)
+      if abs(m - mu) < 0.002 then break end
+      mu = m
+    end
+    cout = cout + (mu / 0.045) ^ 2 / 2
+    if not meilleur or cout < meilleur.cout - 1e-6 then meilleur = { cout = cout, choix = choix, F = F, mu = mu } end
+  end
+  -- netteté du choix : surcoût de la meilleure autre ligne pour ce coup, tout le reste étant réarrangé au mieux
+  local B = {}
+  for i = n, 1, -1 do
+    B[i] = {}
+    for a, s in ipairs(etats[i]) do
+      if i == n then B[i][a] = 0
+      else
+        local best, v = huge, variance(i + 1)
+        for k, q in ipairs(etats[i + 1]) do
+          best = min(best, B[i + 1][k] + passage(s, q, v) + q.r + (q.o - meilleur.mu) ^ 2 / vm)
+        end
+        B[i][a] = best
+      end
+    end
+  end
+  memo_suivi = { cle = cle }
+  for i, c in ipairs(coups) do
+    local j = meilleur.choix[i]
+    local s, autre = etats[i][j], huge
+    for a in ipairs(etats[i]) do if a ~= j then autre = min(autre, meilleur.F[i][a] + B[i][a]) end end
+    c.cible, c.dev, c.sur = s.t, s.o, autre - (meilleur.F[i][j] + B[i][j])
+  end
+  for i, c in ipairs(coups) do
+    local o = {}
+    for k = max(1, i - 6), min(n, i + 6) do if abs(coups[k].ref - c.ref) < 4 then o[#o + 1] = coups[k].dev end end
+    c.tend = mediane(o)
+    memo_suivi[i] = { cible = c.cible, dev = c.dev, sur = c.sur, tend = c.tend, case = c.case }
+  end
 end
 
 local function hasard(graine)                  -- générateur propre au script : même graine, même résultat
@@ -643,9 +842,9 @@ local function faire_plan(R1, R2)
       local cands
       if l.det == "midi" then cands = coups_midi(l, wa, wb)
       else
-        local c = cache_valable(l, wa, wb)
-        if not c then return nil end            -- pas encore analysée
-        cands = c.cands
+        local z = zones_valables(l)
+        if #trous(z, R1, R2) > 0 then return nil end            -- pas encore analysée
+        cands = coups_audio(l)
       end
       l.n = 0
       for _, c in ipairs(cands) do
@@ -665,8 +864,7 @@ local function faire_plan(R1, R2)
   local coups, i = {}, 1
   while forts[i] do
     local h = forts[i]
-    local tg, case = aimant(h.t, div)
-    local fen = min(GROUPE_MAX, 0.35 * case)
+    local fen = min(GROUPE_MAX, 0.35 * longueur_case(h.t, div))
     local c = { t = h.t, deb = h.deb, fin = h.t, ref = h.t }
     local par_l, double, fort = { [h.l] = true }, false, h
     i = i + 1
@@ -681,16 +879,15 @@ local function faire_plan(R1, R2)
     c.pistes, c.flam = par_l, double
     if double then c.ref = fort.t                                -- flam : le coup principal
     elseif c.fin - c.t > 0.005 then c.ref = (c.t + c.fin) / 2 end  -- moins de 5 ms : même coup, ou repisse
-    c.cible, c.case = aimant(c.ref, div)
-    c.dev = c.ref - c.cible
     coups[#coups + 1] = c
   end
+  suivre(coups, div)
 
   -- une seule place par ligne de grille : le coup le plus proche la prend
   for k = 1, #coups do
     local c, p = coups[k], coups[k - 1]
     if p and abs(p.cible - c.cible) < 1e-6 then
-      local perd = abs(c.dev) < abs(p.dev) and p or c
+      local perd = abs(c.dev - c.tend) < abs(p.dev - p.tend) and p or c
       if perd == p and p.suit then perd = c end
       perd.suit = true
       for il in pairs(perd.pistes) do if (perd == c and p or c).pistes[il] then perd.flam = true end end
@@ -698,7 +895,7 @@ local function faire_plan(R1, R2)
     end
   end
 
-  local plan = { R1 = R1, R2 = R2, coupes = {}, doutes = {}, n = 0, bouges = 0, places = 0, somme = 0, maxi = 0,
+  local plan = { R1 = R1, R2 = R2, coupes = {}, doutes = {}, n = 0, bouges = 0, places = 0, somme = 0, maxi = 0, avances = {},
                  fondu = fondu, marge = marge }
   local alea = hasard(S.graine)
   local sr = freq_projet()
@@ -708,6 +905,7 @@ local function faire_plan(R1, R2)
   for k, c in ipairs(coups) do
     if c.cible >= R1 - 1e-4 and c.cible < R2 - 1e-4 then
       plan.n = plan.n + 1
+      plan.avances[plan.n] = c.dev
       if not dp then dp = avant(c.deb - marge - 0.001) end
       local hz = alea()
       local nd = c.dev
@@ -715,16 +913,21 @@ local function faire_plan(R1, R2)
       nd = nd + S.place / 1000 + hz * S.hum / 1000
       local d = floor((nd - c.dev) * sr + 0.5) / sr
       local pourquoi
-      if abs(c.dev) > S.ecart / 100 * c.case then pourquoi = "loin" end
+      if abs(c.dev - c.tend) > S.ecart_max / 100 * c.case or c.sur < SUIVI.sur then pourquoi = "loin" end
       if c.doute then pourquoi = "double" end
-      if not pourquoi and not c.suit and tp then
-        local delta = d - dp
-        local prec = coups[k - 1] and coups[k - 1].fin or tp
-        if delta > 0 and c.deb - marge - fondu - delta < prec + 0.012 then pourquoi = "serre" end
-        if c.deb + delta < prec + 0.010 then pourquoi = "serre" end
+      if not pourquoi and not c.suit and coups[k - 1] then
+        -- un raccord ne peut ni répéter l'attaque précédente, ni l'écraser : au besoin le coup bouge un peu moins
+        local place = c.deb - marge - coups[k - 1].fin
+        local d2 = max(dp - max(0, place - APRES_COUP), min(dp + max(0, place - fondu - 0.012), d))
+        if abs(d2 - d) > 0.003 then
+          plan.doutes[#plan.doutes + 1] = { t = c.t + d2, txt = ("trop serré, reste %+d ms"):format(floor((c.dev + d2) * 1000 + 0.5)) }
+        end
+        d = floor(d2 * sr + 0.5) / sr
       end
       if pourquoi or c.suit then
         c.d = dp                                              -- reste collé à la tranche précédente
+        local der = plan.coupes[#plan.coupes]
+        if der then der.fin = c.fin end
         if pourquoi then plan.doutes[#plan.doutes + 1] = { t = c.t + dp, txt = ("%+d ms"):format(floor(c.dev * 1000 + 0.5)) }
         elseif not c.flam and abs(c.dev + dp) > ECART_FUTS then
           plan.doutes[#plan.doutes + 1] = { t = c.t + dp, txt = ("fût à %+d ms"):format(floor((c.dev + dp) * 1000 + 0.5)) }
@@ -744,18 +947,32 @@ local function faire_plan(R1, R2)
           plan.doutes[#plan.doutes + 1] = { t = c.t + d, txt = ("fûts écartés de %d ms"):format(floor((c.fin - c.t) * 1000 + 0.5)) }
         end
         c.d = d
-        plan.coupes[#plan.coupes + 1] = { o = c.deb - marge, coup = c.ref, d = d }
+        plan.coupes[#plan.coupes + 1] = { o = c.deb - marge, coup = c.ref, d = d, cible = c.cible, fin = c.fin }
         dp = d
       end
       if abs(c.d) > 0.0005 then plan.bouges = plan.bouges + 1 else plan.places = plan.places + 1 end
       plan.somme = plan.somme + abs(c.d)
       plan.maxi = max(plan.maxi, abs(c.d))
       tp = c.t
-    elseif c.cible >= R2 - 1e-4 and not plan.fin then
+    elseif c.cible >= R2 - 1e-4 and not plan.fin and c.t < R2 + VOISIN then
       plan.fin = { o = c.deb - marge, coup = c.ref }
     end
   end
   if not plan.fin then plan.fin = { o = R2 - marge } end
+  -- fin de section : même borne vis-à-vis de ce qui suit et ne bouge pas, en remontant si besoin
+  local do_, dd = plan.fin.o, avant(plan.fin.o)
+  if plan.fin.coup == nil and plan.coupes[1] then do_ = max(do_, plan.coupes[#plan.coupes].fin + 0.02); plan.fin.o = do_ end
+  for k = #plan.coupes, 1, -1 do
+    local c = plan.coupes[k]
+    local place = do_ - c.fin
+    local d2 = max(dd - max(0, place - fondu - 0.012), min(dd + max(0, place - APRES_COUP), c.d))
+    if abs(d2 - c.d) < 1e-6 then break end
+    plan.doutes[#plan.doutes + 1] = { t = c.coup + d2, txt = "bord de section, à recaler avec la suite" }
+    c.d = floor(d2 * sr + 0.5) / sr
+    do_, dd = c.o, c.d
+  end
+  table.sort(plan.avances)
+  plan.avance = plan.avances[(plan.n + 1) // 2] or 0
   return plan
 end
 
@@ -776,8 +993,8 @@ local function appliquer_piste(tr, plan, groupe)
   local C = plan.coupes
   local cE = plan.fin
   local function dans_region(p)
-    local t = (p.coup or p.o) + p.d
-    return t >= R1 - 0.02 and t < R2 - 0.02
+    local t = p.cible or (p.coup or p.o) + p.d
+    return t >= R1 - 1e-4 and t < R2 - 1e-4
   end
   local function d_base(o)                       -- décalage hors des nouvelles coupes : inchangé, ou 0 dans la zone
     local d, deb = 0, -huge
@@ -809,12 +1026,12 @@ local function appliquer_piste(tr, plan, groupe)
       local remplacee = C[1] and p.o >= C[1].o - MEME_COUPE and p.o < cE.o - MEME_COUPE
       if not remplacee then
         if dans_region(p) then cand[#cand + 1] = { o = p.o, coup = p.coup, d = 0, fondu = fondu }
-        else cand[#cand + 1] = { o = p.o, coup = p.coup, d = p.d, fondu = p.fondu, garde = p } end
+        else cand[#cand + 1] = { o = p.o, coup = p.coup, cible = p.cible, d = p.d, fondu = p.fondu, garde = p } end
       end
     end
     local function dedans(o) return o > r.rs + bord and o < r.re - fondu - 0.002 end
     if C[1] then
-      for _, c in ipairs(C) do if dedans(c.o) then cand[#cand + 1] = { o = c.o, coup = c.coup, d = c.d, fondu = fondu } end end
+      for _, c in ipairs(C) do if dedans(c.o) then cand[#cand + 1] = { o = c.o, coup = c.coup, cible = c.cible, d = c.d, fondu = fondu } end end
       if dedans(cE.o) then
         local deja
         for _, c in ipairs(cand) do if abs(c.o - cE.o) <= MEME_COUPE then deja = true end end
@@ -1057,32 +1274,44 @@ local function dire(txt, err) statut, statut_err = txt, err or false end
 
 local function resume_plan(p)
   local t = ("%d coups : %d déplacés, %d en place"):format(p.n, p.bouges, p.places)
-  if p.n > 0 then t = t .. (" - décalage moyen %.1f ms, max %.1f ms"):format(p.somme / p.n * 1000, p.maxi * 1000) end
+  if p.n > 0 then
+    local av = floor(abs(p.avance) * 1000 + 0.5)
+    t = t .. (" (moy. %.0f ms, max %.0f ms)"):format(p.somme / p.n * 1000, p.maxi * 1000)
+    if av >= 5 then t = t .. (" - batteur %d ms en %s"):format(av, p.avance < 0 and "avance" or "retard") end
+  end
   return t
 end
 
-local function decalages_dans(l, a, b)
-  for _, p in ipairs(lire_piste(l.piste)) do
-    if p.d ~= 0 and p.pos < b and p.pos + p.len > a then return true end
-  end
-end
-
-local function preparer(a, b, forcer)              -- analyse les pistes qui en ont besoin
-  local a_faire = {}
-  for _, l in ipairs(lignes) do
-    if l.det == "audio" then
-      if forcer then l.caches = {} end
-      if not cache_valable(l, a - MARGE, b + MARGE) then a_faire[#a_faire + 1] = l end
+-- Analyse ce qui manque pour traiter a..b. L'audio déjà calé ne se relit pas tel quel : dans la section, il est
+-- d'abord remis à l'original ; autour, il est ignoré (les sections voisines ne sont pas touchées).
+local function preparer(a, b)
+  local a_faire = hors(function()
+    local remettre
+    for _, l in ipairs(lignes) do
+      if l.det == "audio" then
+        local z, tranches = zones_valables(l)
+        for _, t in ipairs(trous(z, a, b)) do remettre = remettre or audio_decale(tranches, t[1], t[2]) end
+      end
     end
-  end
-  if #a_faire == 0 then return end
-  local remettre
-  for _, l in ipairs(a_faire) do remettre = remettre or decalages_dans(l, a - MARGE, b + MARGE) end
-  if remettre then appliquer(plan_vide(a - 2 * MARGE, b + 2 * MARGE), "retour à l'original avant analyse") end
+    if remettre then appliquer(plan_vide(a, b), "retour à l'original avant analyse") end
+    local res = {}
+    for _, l in ipairs(lignes) do
+      if l.det == "audio" then
+        local z, tranches = zones_valables(l)
+        for _, t in ipairs(trous(z, a - MARGE, b + MARGE)) do
+          local u, v = t[1], t[2]
+          if u < a and audio_decale(tranches, u, min(v, a)) then u = a end
+          if v > b and audio_decale(tranches, max(u, b), v) then v = b end
+          if v - u > 0.001 then res[#res + 1] = { l = l, a = u, b = v } end
+        end
+      end
+    end
+    return res
+  end)
   local dernier = R.time_precise()
-  for i, l in ipairs(a_faire) do
-    dire("Analyse de « " .. l.nom .. " »...")
-    analyser(l, a - MARGE, b + MARGE, function(f)
+  for i, x in ipairs(a_faire) do
+    dire("Analyse de « " .. x.l.nom .. " »...")
+    analyser(x.l, x.a, x.b, function(f)
       progres = (i - 1 + f) / #a_faire
       if R.time_precise() - dernier > 0.04 then coroutine.yield(); dernier = R.time_precise() end
     end)
@@ -1095,11 +1324,28 @@ local function lancer(fn)
   tache = coroutine.create(fn)
 end
 
+-- Fait avancer la tâche jusqu'à sa prochaine pause, en exécutant ici ce qu'elle confie à la boucle principale
+local function avancer_tache()
+  local r = table.pack(coroutine.resume(tache))
+  while r[1] and type(r[2]) == "function" and coroutine.status(tache) ~= "dead" do
+    r = table.pack(coroutine.resume(tache, pcall(r[2])))
+  end
+  if not r[1] then
+    local e = r[2]
+    if type(e) == "table" then dire(e.txt, true)
+    else
+      dire("Erreur : " .. tostring(e), true)
+      R.ShowConsoleMsg(TITRE .. " : " .. debug.traceback(tache, tostring(e)) .. "\n")
+    end
+  end
+  if coroutine.status(tache) == "dead" then tache = nil end
+end
+
 local function zone_ou_erreur()
   if #lignes == 0 then dire("Sélectionne les items de toute la batterie, puis « Prendre la sélection ».", true) return end
   local a, b = region()
   if not a then dire("Rien à traiter.", true) return end
-  local pb = verifier(a - MARGE, b + MARGE)
+  local pb = verifier(a - 0.05, b + VOISIN)
   if pb then dire(pb, true) return end
   return a, b
 end
@@ -1110,18 +1356,20 @@ local function detection_active()
 end
 
 local function caler()
-  local a, b = zone_ou_erreur()
-  if not a or not detection_active() then return end
+  local a, b = hors(zone_ou_erreur)
+  if not a or not hors(detection_active) then return end
   preparer(a, b)
-  local p = faire_plan(a, b)
-  if not p then dire("Analyse incomplète : relance « Analyser ».", true) return end
-  if p.n == 0 then dire("Aucun coup détecté dans la section : baisse le seuil ou change de piste.", true) return end
-  appliquer(p, "calage " .. GRILLES[S.grille][1])
-  dire("Calé. " .. resume_plan(p) .. (#p.doutes > 0 and (". À vérifier : %d"):format(#p.doutes) or "") .. ".")
-  plan_vu, cle_vue = p, nil
+  hors(function()
+    local p = faire_plan(a, b)
+    if not p then dire("Analyse incomplète : relance « Analyser ».", true) return end
+    if p.n == 0 then dire("Aucun coup détecté dans la section : baisse le seuil ou change de piste.", true) return end
+    appliquer(p, "calage " .. GRILLES[S.grille][1])
+    dire("Calé. " .. resume_plan(p) .. (#p.doutes > 0 and (". À vérifier : %d"):format(#p.doutes) or "") .. ".")
+    plan_vu, cle_vue = p, nil
+  end)
 end
 
-local function restaurer()
+local function restaurer_ici()
   local a, b = zone_ou_erreur()
   if not a then return end
   local _, _, sel = region()
@@ -1129,12 +1377,13 @@ local function restaurer()
   appliquer(plan_vide(a, b), "prise d'origine")
   dire(sel and "Prise d'origine remise sur la sélection temporelle." or "Prise d'origine remise partout.")
 end
+local function restaurer() hors(restaurer_ici) end
 
 local function lancer_analyse()
-  local a, b = zone_ou_erreur()
-  if not a or not detection_active() then return end
-  preparer(a, b, true)
-  local p = faire_plan(a, b)
+  local a, b = hors(zone_ou_erreur)
+  if not a or not hors(detection_active) then return end
+  preparer(a, b)
+  local p = hors(function() return faire_plan(a, b) end)
   plan_vu, cle_vue = p, nil
   dire(p and ("Analysé. " .. resume_plan(p) .. (#p.doutes > 0 and (". À vérifier : %d"):format(#p.doutes) or "") .. ".") or "")
 end
@@ -1143,7 +1392,8 @@ end
 if GVDQ_TEST then
   GVDQ_TEST.api = { S = S, prendre = prendre_selection, caler = caler, restaurer = restaurer, analyser = lancer_analyse,
     lignes = function() return lignes end, statut = function() return statut, statut_err end,
-    plan = function() return plan_vu end, lire_piste = lire_piste }
+    plan = function() return plan_vu end, lire_piste = lire_piste,
+    executer = function(fn) lancer(fn) while tache do avancer_tache() end end }
 end
 
 ----------------------------------------------------------------------
@@ -1216,8 +1466,8 @@ local function apercu()                          -- recalcule les chiffres quand
   if #lignes == 0 or tache or souris.bas then return end
   local a, b = region()
   if not a then return end
-  local k = { a, b, S.grille, S.force, S.tol, S.ecart, S.hum, S.place, S.fondu, S.marge, S.graine, R.GetProjectStateChangeCount(0) }
-  for _, l in ipairs(lignes) do k[#k + 1] = l.det .. l.seuil .. "/" .. #l.caches end
+  local k = { a, b, S.grille, S.force, S.tol, S.ecart_max, S.hum, S.place, S.fondu, S.marge, S.graine, R.GetProjectStateChangeCount(0) }
+  for _, l in ipairs(lignes) do k[#k + 1] = l.det .. l.seuil .. "/" .. #l.zones end
   k = table.concat(k, ";")
   if k == cle_vue then return end
   cle_vue = k
@@ -1295,7 +1545,7 @@ local function dessiner()
   end
   reglage(1, 1, "force", "Force", 0, 100, " %")
   reglage(1, 2, "tol", "Tolérance", 0, 20, " ms")
-  reglage(1, 3, "ecart", "Écart max", 10, 50, " %")
+  reglage(1, 3, "ecart_max", "Écart max", 10, 80, " %")
   reglage(2, 1, "hum", "Humaniser", 0, 20, " ms")
   reglage(2, 2, "place", "Placement", -20, 20, " ms", true)
   reglage(2, 3, "fondu", "Fondu", 1, 15, " ms")
@@ -1370,14 +1620,7 @@ local function boucle()
   souris.bas, souris.prec, souris.prec_d = g, g, d
   if not g then actif = nil end
 
-  if tache then
-    local ok, err = coroutine.resume(tache)
-    if not ok then
-      dire("Erreur : " .. tostring(err), true)
-      R.ShowConsoleMsg(TITRE .. " : " .. debug.traceback(tache, tostring(err)) .. "\n")
-    end
-    if coroutine.status(tache) == "dead" then tache = nil end
-  end
+  if tache then avancer_tache() end
   apercu()
   dessiner()
   gfx.mouse_wheel = 0
