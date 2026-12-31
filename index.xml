@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="b417c27434f367b6f11fec3841941ccd7604b9b3">
+<index version="1" name="grindvince" commit="971ed7622c05912642bd0e848e0fdff7e9086da9">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -792,6 +792,18 @@ v3.0 : traitement par lot (modèle chargé une seule fois), fréquence d'origine
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/b417c27434f367b6f11fec3841941ccd7604b9b3/Drums/grindvince_DeBleed%20micro%20batterie%20(mono).lua</source>
         <source file="grindvince_DeBleed overheads.lua" main="main">https://github.com/grindvince/reaper-scripts/raw/b417c27434f367b6f11fec3841941ccd7604b9b3/Drums/grindvince_DeBleed%20overheads.lua</source>
         <source file="DeBleed/DeBleed_core.lua">https://github.com/grindvince/reaper-scripts/raw/b417c27434f367b6f11fec3841941ccd7604b9b3/Drums/DeBleed/DeBleed_core.lua</source>
+      </version>
+    </reapack>
+    <reapack name="grindvince_Drum Quantizer.lua" type="script" desc="grindvince_Drum Quantizer : cale une batterie multipiste sur la grille par découpe, sans time-stretch">
+      <metadata>
+        <link rel="website">https://github.com/grindvince/reaper-scripts</link>
+      </metadata>
+      <version name="1.0" author="Vincent (grindvince)" time="2026-12-31T10:09:04Z">
+        <changelog><![CDATA[v1.0 : première version : détection des coups sur les micros de proximité ou sur les pistes MIDI de DeBleed,
+découpe de toutes les pistes aux mêmes endroits, calage réglable (force, tolérance, humanisation,
+placement), raccords sans double attaque, coups douteux laissés en place et marqués,
+restauration de la prise d'origine par section]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/971ed7622c05912642bd0e848e0fdff7e9086da9/Drums/grindvince_Drum%20Quantizer.lua</source>
       </version>
     </reapack>
     <reapack name="grindvince_Drum Rebuilder.lua" type="script" desc="grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
