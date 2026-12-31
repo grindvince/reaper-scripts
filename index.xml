@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="971ed7622c05912642bd0e848e0fdff7e9086da9">
+<index version="1" name="grindvince" commit="f4ac2a53e4804db1670bbc84c0d88a30df395ede">
   <category name="Drums">
     <reapack name="grindvince_DeBleed micro batterie (mono).lua" type="script" desc="grindvince_DeBleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -806,30 +806,13 @@ restauration de la prise d'origine par section]]></changelog>
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/971ed7622c05912642bd0e848e0fdff7e9086da9/Drums/grindvince_Drum%20Quantizer.lua</source>
       </version>
     </reapack>
-    <reapack name="grindvince_Drum Rebuilder.lua" type="script" desc="grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
+    <reapack name="grindvince_midi_drum_rebuilder.lua" type="script" desc="grindvince_midi_drum_rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
       <metadata>
         <link rel="website">https://github.com/grindvince/reaper-scripts</link>
       </metadata>
-      <version name="1.0" author="Vincent (grindvince)" time="2026-11-29T14:21:43Z">
-        <changelog><![CDATA[v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
-par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
-jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
-        <source main="main">https://github.com/grindvince/reaper-scripts/raw/f83684ecb6e3a21d183dc9140e04266288df7546/Drums/grindvince_Drum%20Rebuilder.lua</source>
-      </version>
-      <version name="1.1" author="Vincent (grindvince)" time="2026-11-29T18:18:07Z">
-        <changelog><![CDATA[v1.1 : liste des bibliothèques à cocher au moment de la reconstruction (choix mémorisé, recherche,
-tout cocher / décocher) ; mots-clés facultatifs en plus ;
-option « Retirer les coups en trop » (ne garde des grooves que les coups présents dans ta piste,
-par famille, ghost notes en option) ;
-cymbales supplémentaires des EZX/SDX reconnues (notes 27-32, 86, 115, 116 : réindexation
-automatique au premier lancement) ; tempo lu dans les noms de dossiers Toontrack (« 123_BPM »)
-v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
-par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
-jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
-        <source main="main">https://github.com/grindvince/reaper-scripts/raw/5c626a2da7eae5f111cbe9a74eb3f0c6d4ea88f9/Drums/grindvince_Drum%20Rebuilder.lua</source>
-      </version>
-      <version name="1.2" author="Vincent (grindvince)" time="2026-11-29T18:36:18Z">
-        <changelog><![CDATA[v1.2 : option « Éviter les vélocités plates » (cochée par défaut) : grooves programmés à vélocité
+      <version name="1.3" author="Vincent (grindvince)" time="2026-12-31T10:15:25Z">
+        <changelog><![CDATA[v1.3 : renommé (avant : grindvince_Drum Rebuilder) ; réglages et index de la bibliothèque conservés
+v1.2 : option « Éviter les vélocités plates » (cochée par défaut) : grooves programmés à vélocité
 quasi fixe repérés à l'indexation (réindexation automatique) et signalés dans la colonne
 « Vélocités » de la liste des bibliothèques
 v1.1 : liste des bibliothèques à cocher au moment de la reconstruction (choix mémorisé, recherche,
@@ -841,7 +824,7 @@ automatique au premier lancement) ; tempo lu dans les noms de dossiers Toontrack
 v1.0 : première version : index de la bibliothèque MIDI (mapping Toontrack / GM), reconstruction
 par mesure, demi-mesure ou auto, grooves complets ou par éléments, cohérence entre mesures,
 jeu humain conservé, sortie en nouvelle prise ou nouvelle piste]]></changelog>
-        <source main="main">https://github.com/grindvince/reaper-scripts/raw/5fd53e63018b3641da3c1356aa05212935b840a1/Drums/grindvince_Drum%20Rebuilder.lua</source>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/f4ac2a53e4804db1670bbc84c0d88a30df395ede/Drums/grindvince_midi_drum_rebuilder.lua</source>
       </version>
     </reapack>
   </category>
