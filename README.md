@@ -87,7 +87,7 @@ Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'ori
 
 **Pistes MIDI de DeBleed** : leurs notes suivent le calage, pour que les déclencheurs restent sur les coups. Les pistes « <piste> - Spike » sont prises aussi.
 
-**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Traite un morceau à la fois plutôt qu'un album entier : chaque coup crée une tranche par piste. Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
+**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Traite un morceau à la fois plutôt qu'un album entier : chaque coup crée une tranche par piste. Au-delà de 20 000 items, le script demande confirmation. Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
 
 Réglages avancés en tête du script. Pas d'extension requise.
 

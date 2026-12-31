@@ -1,8 +1,12 @@
 -- @description grindvince_Drum Quantizer : cale une batterie multipiste sur la grille par découpe, sans time-stretch
--- @version 1.1
+-- @version 1.2
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.2 : corrige les items vides après « Caler » : les tranches étaient créées en découpant au-delà de la fin du
+--          fichier audio, et REAPER en faisait des prises vides ; chaque tranche est maintenant découpée à sa
+--          vraie place ; en cas de problème, le script annule tout lui-même ; confirmation demandée avant de
+--          créer plus de 20 000 items
 --   v1.1 : corrige « 0 coup détecté » : REAPER ne renvoie aucun son quand la lecture part d'une tâche de fond,
 --          elle passe maintenant par la boucle principale ; message clair si une piste ne donne aucun son ;
 --          suivi du batteur : chaque coup est attribué à la grille en suivant l'avance ou le retard du moment,
@@ -141,6 +145,11 @@ local function premiere_prise(item)
     local tk = R.GetTake(item, t)
     if tk then return tk end
   end
+end
+
+local function prise_vide(tk)
+  local src = tk and R.GetMediaItemTake_Source(tk)
+  return not src or R.GetMediaSourceType(src, "") == "EMPTY"
 end
 
 local function contenu_piste(tr)       -- "audio", "midi" ou nil (piste vide)
@@ -1102,11 +1111,24 @@ local function appliquer_piste(tr, plan, groupe)
   for _, r in ipairs(racines) do
     for i, c in ipairs(r.liste) do
       if not c.item then
+        -- La coupe se fait à la vraie place du coup dans l'audio, la tranche précédente étant d'abord étendue
+        -- jusqu'à la fin de l'item d'origine. (Découpée au-delà de la fin du fichier, une prise devient vide.)
         local avant = r.liste[i - 1].item
-        local L = max(1, R.GetMediaItemInfo_Value(avant, "D_LENGTH"))
-        R.SetMediaItemInfo_Value(avant, "D_LENGTH", L)
-        c.item = R.SplitMediaItem(avant, R.GetMediaItemInfo_Value(avant, "D_POSITION") + L * 0.5)
-        if not c.item then error("REAPER a refusé de découper un item (piste « " .. nom_piste(tr) .. " »)") end
+        local tk = premiere_prise(avant)
+        local pos = R.GetMediaItemInfo_Value(avant, "D_POSITION")
+        local dec = pos - R.GetMediaItemTakeInfo_Value(tk, "D_STARTOFFS") / R.GetMediaItemTakeInfo_Value(tk, "D_PLAYRATE") - r.ancre
+        R.SetMediaItemInfo_Value(avant, "D_LENGTH", r.re + dec - pos)
+        c.item = R.SplitMediaItem(avant, c.o + dec)
+        if not c.item then error("REAPER a refusé de découper un item (piste « " .. nom_piste(tr) .. " »)", 0) end
+        local act = R.GetActiveTake(avant)                    -- contrôle : l'audio attendu est bien là
+        if act and not prise_vide(act) then
+          local fin = R.GetMediaSourceLength(R.GetMediaItemTake_Source(act))
+          local ici = R.GetMediaItemTakeInfo_Value(act, "D_STARTOFFS")
+                      + (c.o + dec - pos) * R.GetMediaItemTakeInfo_Value(act, "D_PLAYRATE")
+          if ici < fin - 0.01 and prise_vide(R.GetActiveTake(c.item)) then
+            error("une tranche de « " .. nom_piste(tr) .. " » s'est retrouvée vide", 0)
+          end
+        end
         r.liste[i - 1].sale_d = true
       end
     end
@@ -1258,7 +1280,10 @@ local function appliquer(plan, titre)
   R.UpdateArrange()
   R.UpdateTimeline()
   R.Undo_EndBlock2(0, "Drum Quantizer : " .. titre, -1)
-  if not ok then error(err, 0) end
+  if not ok then                                      -- ne jamais laisser le projet à moitié modifié
+    R.Undo_DoUndo2(0)
+    error({ txt = "Tout a été annulé, rien n'a changé : " .. tostring(err) .. "." })
+  end
 end
 
 local function plan_vide(a, b)
@@ -1363,6 +1388,14 @@ local function caler()
     local p = faire_plan(a, b)
     if not p then dire("Analyse incomplète : relance « Analyser ».", true) return end
     if p.n == 0 then dire("Aucun coup détecté dans la section : baisse le seuil ou change de piste.", true) return end
+    local np = 0
+    for _, l in ipairs(lignes) do if l.genre == "audio" then np = np + 1 end end
+    if #p.coupes * np > 20000 and R.ShowMessageBox(("%d tranches sur %d pistes, soit %d items : REAPER risque de ramer et "
+        .. "le projet de devenir très lourd.\n\nMieux vaut sélectionner un seul morceau à la fois. Continuer quand même ?")
+        :format(#p.coupes, np, #p.coupes * np), TITRE, 4) ~= 6 then
+      dire("Rien n'a changé. Sélectionne un seul morceau, puis « Caler ».")
+      return
+    end
     appliquer(p, "calage " .. GRILLES[S.grille][1])
     dire("Calé. " .. resume_plan(p) .. (#p.doutes > 0 and (". À vérifier : %d"):format(#p.doutes) or "") .. ".")
     plan_vu, cle_vue = p, nil
