@@ -1,8 +1,9 @@
--- @description grindvince_Drum Rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)
--- @version 1.2
+-- @description grindvince_midi_drum_rebuilder : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)
+-- @version 1.3
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.3 : renommé (avant : grindvince_Drum Rebuilder) ; réglages et index de la bibliothèque conservés
 --   v1.2 : option « Éviter les vélocités plates » (cochée par défaut) : grooves programmés à vélocité
 --          quasi fixe repérés à l'indexation (réindexation automatique) et signalés dans la colonne
 --          « Vélocités » de la liste des bibliothèques
@@ -40,8 +41,8 @@ local r = reaper
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
 local LOG2 = math.log(2)
 
-local SCRIPT_TITLE = "grindvince_Drum Rebuilder"
-local EXT_SECTION  = "grindvince_DrumRebuilder"
+local SCRIPT_TITLE = "grindvince_midi_drum_rebuilder"
+local EXT_SECTION  = "grindvince_DrumRebuilder"   -- ancien nom gardé exprès : réglages déjà enregistrés
 local TAKE_PREFIX  = "DrumRebuild"
 
 ---------------------------------------------------------------------------

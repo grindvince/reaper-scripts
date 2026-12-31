@@ -18,6 +18,8 @@ Tous les scripts et effets de ce dépôt commencent par **`grindvince_`** : tape
 Les mises à jour arrivent ensuite par **Extensions → ReaPack → Synchronize packages**.
 
 > **Mise à jour depuis DeBleed 4.0 ou Lead/Rythmique Splitter 1.0** : les fichiers ont été renommés avec le préfixe `grindvince_`. Dans **Browse packages**, désinstalle d'abord les anciens paquets (marqués obsolètes) et clique sur **Apply**, puis installe les nouveaux : les deux versions de DeBleed partagent le même fichier `DeBleed_core.lua`, ReaPack refuserait de les installer en même temps. Les raccourcis ou boutons de barre d'outils liés aux anciennes actions sont à réattribuer. Les réglages de DeBleed et son moteur sont conservés.
+>
+> **Mise à jour depuis Drum Rebuilder 1.2** : le script s'appelle maintenant `grindvince_midi_drum_rebuilder`. Même démarche : installe le nouveau paquet, désinstalle l'ancien (marqué obsolète), puis réattribue ton raccourci ou ton bouton. Les réglages et l'index de la bibliothèque sont conservés.
 
 > **Paquets retirés le 04/12/2026** : `grindvince_ACE-Step.lua` (ACE-Step, Audio vers MIDI, Assistant mastering), `grindvince_Mastering Chain.jsfx` et `grindvince_Musiciens.lua` ne font plus partie du dépôt. Si tu les avais installés : dans **Browse packages**, désinstalle-les (ils apparaissent comme obsolètes), puis clique sur **Apply**. Leur moteur ne se désinstalle pas avec eux : supprime à la main le dossier `Data/grindvince_AI` du dossier de ressources de REAPER (**Options → Show REAPER resource path**).
 
@@ -87,7 +89,7 @@ Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'ori
 
 Réglages avancés en tête du script. Pas d'extension requise.
 
-### Drums / grindvince_Drum Rebuilder (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
+### Drums / grindvince_midi_drum_rebuilder (batterie MIDI reconstruite depuis ta bibliothèque de grooves)
 
 Reconstruit une piste MIDI de batterie en piochant dans ta bibliothèque de fichiers MIDI (grooves Toontrack ou compatibles). Chaque mesure de ta piste est comparée, élément par élément (grosse caisse, caisse claire, ghost notes, charleston fermé / ouvert, ride, crashs, toms), aux mesures de la bibliothèque ; les plus proches sont recollées en gardant le **jeu humain** des fichiers : micro-timing, vélocités, ghost notes, ouvertures de charleston (CC4). Il faut l'extension **ReaImGui** ; js_ReaScriptAPI est optionnel (sélecteur de dossier).
 
