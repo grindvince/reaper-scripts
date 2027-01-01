@@ -87,9 +87,17 @@ Cale une batterie multipiste sur la grille du projet en déplaçant des tranches
 **Utilisation**
 1. Le tempo du projet doit être celui du clic. Sélectionne les items (ou les pistes) de **toute** la batterie, overheads et room compris, et lance l'action.
 2. Vérifie les pistes de **détection** : kick, caisse claire dessus et toms sont proposés d'après leur nom, les autres suivent. Un clic sur le bouton change la source : *Audio*, *MIDI* (si DeBleed a créé une piste « <piste> - MIDI ») ou *Suit*. Le **seuil** écarte les coups faibles ; le nombre de coups détectés s'affiche au bout de la ligne.
-3. Fais une sélection temporelle, choisis la grille, puis **Caler**. Avance section par section : une grille par section (binaire, ternaire), et un résultat à écouter à chaque fois.
+3. Choisis le **passage** dans REAPER (voir plus bas), puis la grille, puis **Caler**.
 
-Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'origine. **Restaurer** la remet sur la sélection temporelle (ou partout sans sélection), items recollés compris. Chaque action s'annule d'un seul Ctrl+Z.
+Changer un réglage et recliquer sur **Caler** refait le passage à partir de la prise d'origine. **Restaurer** la remet sur ce passage, items recollés compris. Chaque action s'annule d'un seul Ctrl+Z.
+
+**Passage par passage.** La fenêtre reste ouverte et suit ta sélection ; le passage traité est écrit en haut.
+- **Items sélectionnés** : seuls leurs coups sont traités. Avant le premier calage, coupe la batterie aux barres voulues (touche `S`) et sélectionne la partie ; ensuite, un rectangle de sélection sur les tranches suffit. Un item sur **une seule piste** suffit aussi : toute la batterie est découpée aux mêmes endroits.
+- **Sélection temporelle** : sans item sélectionné, elle délimite le passage à elle seule ; avec des items, seule la partie commune est traitée.
+- **Tout sélectionner** prend toute la batterie. Plusieurs passages séparés peuvent être traités d'un coup.
+- Les passages voisins ne bougent pas. Un coup joué un peu avant la barre appartient bien à la mesure qui commence.
+- Chaque passage garde **ses réglages** (grille, force, tolérance, seuils...) dans le projet : resélectionne-le, ils reviennent dans la fenêtre. Choisis donc d'abord le passage, puis les réglages. Si la sélection mélange plusieurs réglages, un avertissement orange s'affiche : « Caler » les remplacerait tous.
+- **Prendre les pistes** change les pistes de la batterie. Le projet s'en souvient après le premier calage.
 
 **Réglages** (clic droit sur un curseur : valeur par défaut)
 - **Force** : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
@@ -98,11 +106,11 @@ Changer un réglage et recliquer sur **Caler** repart toujours de la prise d'ori
 - **Humaniser** : écarts au hasard autour de la grille ; **Autre hasard** en tire d'autres. **Placement** : tout le kit devant (-) ou au fond (+) du temps.
 - **Fondu** : longueur des fondus enchaînés. **Marge** : temps laissé intact avant chaque attaque ; le fondu finit toujours avant.
 
-**Suivi du batteur.** Un coup n'est pas envoyé sur la ligne la plus proche : le script suit l'avance ou le retard du batteur au fil du morceau, et en déduit la ligne visée. À 220 BPM une double croche fait 68 ms, une avance de 40 ms suffit sinon à caler la moitié des coups au mauvais endroit. L'avance ou le retard moyen de la section s'affiche dans la fenêtre.
+**Suivi du batteur.** Un coup n'est pas envoyé sur la ligne la plus proche : le script suit l'avance ou le retard du batteur au fil du morceau, et en déduit la ligne visée. À 220 BPM une double croche fait 68 ms, une avance de 40 ms suffit sinon à caler la moitié des coups au mauvais endroit. L'avance ou le retard moyen du passage s'affiche dans la fenêtre. Sur un passage très court, le script s'appuie aussi sur les coups voisins et sur ceux déjà calés dans la minute autour.
 
 **Raccords.** Quand un coup est retardé, le trou est comblé avec la fin de résonance qui précède ce coup, jamais en prolongeant la tranche d'avant : l'attaque d'origine s'entendrait une deuxième fois.
 
-**À vérifier à l'oreille.** Des marqueurs « DQ? » signalent les coups douteux, ceux qui sont trop serrés pour bouger autant qu'il faudrait, et ceux où deux fûts frappés ensemble sont écartés de plus de 15 ms (la découpe déplace tout le kit : elle ne peut pas les resserrer). Les tranches d'un même coup sont groupées et leur point d'accroche est sur l'attaque : déplacée à la main, une tranche s'aimante sur le coup. Une retouche est conservée tant que sa section n'est pas recalée.
+**À vérifier à l'oreille.** Des marqueurs « DQ? » signalent les coups douteux, ceux qui sont trop serrés pour bouger autant qu'il faudrait, et ceux où deux fûts frappés ensemble sont écartés de plus de 15 ms (la découpe déplace tout le kit : elle ne peut pas les resserrer). Les tranches d'un même coup sont groupées et leur point d'accroche est sur l'attaque : déplacée à la main, une tranche s'aimante sur le coup. Une retouche est conservée tant que son passage n'est pas recalé.
 
 **Pistes MIDI de DeBleed** : leurs notes suivent le calage, pour que les déclencheurs restent sur les coups. Les pistes « <piste> - Spike » sont prises aussi.
 
