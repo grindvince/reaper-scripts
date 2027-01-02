@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="grindvince" commit="961d2f01485ad27aaa54631524a008bbd15b85fc">
+<index version="1" name="grindvince" commit="71edfa48e366703765e8c74cbc8391acc73d1524">
   <category name="Drums">
     <reapack name="grindvince_audio_drum_debleed_mics.lua" type="script" desc="grindvince_audio_drum_debleed : micros de batterie et overheads (séparation IA)">
       <metadata>
@@ -134,6 +134,36 @@ découpe de toutes les pistes aux mêmes endroits, calage réglable (force, tol�
 placement), raccords sans double attaque, coups douteux laissés en place et marqués,
 restauration de la prise d'origine par section]]></changelog>
         <source main="main">https://github.com/grindvince/reaper-scripts/raw/961d2f01485ad27aaa54631524a008bbd15b85fc/Drums/grindvince_auto_beat_detective.lua</source>
+      </version>
+      <version name="1.5" author="Vincent (grindvince)" time="2027-01-02T09:11:21Z">
+        <changelog><![CDATA[v1.5 : batterie jouée sans click : « Détecter le tempo » écoute le passage et pose une grille qui suit le batteur
+(repères de tempo de REAPER), puis « Caler » travaille dessus ; l'audio, le MIDI, les marqueurs et la grille
+des autres morceaux ne bougent pas ; corrections d'un clic : ÷ 2, × 2, ternaire, 1er temps au curseur,
+nombre de temps par mesure, un repère par temps, par mesure, toutes les 2 ou 4 mesures
+v1.4 : travail passage par passage : le script traite les items sélectionnés (ou la sélection temporelle, ou les
+deux), sans toucher aux voisins ; plusieurs passages à la fois ;
+chaque passage garde ses réglages (grille, force, seuils...) : ils reviennent quand on le resélectionne ;
+sélectionner un item sur une seule piste suffit, toute la batterie suit ;
+bouton « Tout sélectionner » ; « Prendre la sélection » devient « Prendre les pistes » ;
+suivi du batteur plus fiable sur un passage court : il écoute 8 s autour et s'appuie sur ce qui est déjà calé ;
+un enregistrement coupé en plusieurs items est analysé d'un trait, une coupe n'est plus prise pour un coup ;
+raccords corrigés entre deux items coupés près d'une attaque
+v1.3 : renommé (avant : grindvince_Drum Quantizer) ; réglages conservés, sections déjà calées toujours restaurables
+v1.2 : corrige les items vides après « Caler » : les tranches étaient créées en découpant au-delà de la fin du
+fichier audio, et REAPER en faisait des prises vides ; chaque tranche est maintenant découpée à sa
+vraie place ; en cas de problème, le script annule tout lui-même ; confirmation demandée avant de
+créer plus de 20 000 items
+v1.1 : corrige « 0 coup détecté » : REAPER ne renvoie aucun son quand la lecture part d'une tâche de fond,
+elle passe maintenant par la boucle principale ; message clair si une piste ne donne aucun son ;
+suivi du batteur : chaque coup est attribué à la grille en suivant l'avance ou le retard du moment,
+au lieu de la ligne la plus proche (l'avance ou le retard moyen s'affiche) ;
+caler une section ne touche plus à la fin de la section voisine ;
+un coup trop serré bouge autant que le raccord le permet et reçoit un marqueur
+v1.0 : première version : détection des coups sur les micros de proximité ou sur les pistes MIDI de DeBleed,
+découpe de toutes les pistes aux mêmes endroits, calage réglable (force, tolérance, humanisation,
+placement), raccords sans double attaque, coups douteux laissés en place et marqués,
+restauration de la prise d'origine par section]]></changelog>
+        <source main="main">https://github.com/grindvince/reaper-scripts/raw/71edfa48e366703765e8c74cbc8391acc73d1524/Drums/grindvince_auto_beat_detective.lua</source>
       </version>
     </reapack>
     <reapack name="grindvince_midi_drum_humanizer.lua" type="script" desc="grindvince_midi_drum_humanizer : reconstruit une batterie MIDI à partir de ta bibliothèque de grooves (Toontrack)">
