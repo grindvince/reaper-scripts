@@ -85,7 +85,7 @@ Windows 10/11 et macOS.
 Cale une batterie multipiste sur la grille du projet en déplaçant des tranches (principe de Beat Detective). Rien n'est étiré : la vitesse de lecture ne change jamais, et toutes les pistes sont découpées aux mêmes endroits et déplacées du même nombre d'échantillons, donc la phase entre les micros est conservée.
 
 **Utilisation**
-1. Le tempo du projet doit être celui du clic. Sélectionne les items (ou les pistes) de **toute** la batterie, overheads et room compris, et lance l'action.
+1. Le tempo du projet doit être celui du clic (morceau joué sans clic : voir plus bas). Sélectionne les items (ou les pistes) de **toute** la batterie, overheads et room compris, et lance l'action.
 2. Vérifie les pistes de **détection** : kick, caisse claire dessus et toms sont proposés d'après leur nom, les autres suivent. Un clic sur le bouton change la source : *Audio*, *MIDI* (si DeBleed a créé une piste « <piste> - MIDI ») ou *Suit*. Le **seuil** écarte les coups faibles ; le nombre de coups détectés s'affiche au bout de la ligne.
 3. Choisis le **passage** dans REAPER (voir plus bas), puis la grille, puis **Caler**.
 
@@ -98,6 +98,18 @@ Changer un réglage et recliquer sur **Caler** refait le passage à partir de la
 - Les passages voisins ne bougent pas. Un coup joué un peu avant la barre appartient bien à la mesure qui commence.
 - Chaque passage garde **ses réglages** (grille, force, tolérance, seuils...) dans le projet : resélectionne-le, ils reviennent dans la fenêtre. Choisis donc d'abord le passage, puis les réglages. Si la sélection mélange plusieurs réglages, un avertissement orange s'affiche : « Caler » les remplacerait tous.
 - **Prendre les pistes** change les pistes de la batterie. Le projet s'en souvient après le premier calage.
+
+**Morceau joué sans clic.** Le script peut trouver le tempo lui-même et poser une grille qui suit le batteur :
+1. Sélectionne les items d'**un seul morceau** (ou fais une sélection temporelle autour), puis **Détecter le tempo**. Des repères de tempo sont posés dans REAPER.
+2. Écoute avec le métronome. Trois choses relèvent d'un choix musical et se corrigent d'un clic :
+   - tempo double ou moitié : **÷ 2**, **× 2** (le script s'en souvient pour les morceaux suivants), ou **Ternaire** ;
+   - premier temps décalé : place le curseur d'édition sur un premier temps, puis **1er temps au curseur** ;
+   - mesure : **Mesure 4/4** fait défiler de 2/4 à 7/4.
+3. Choisis la grille, puis **Caler**, comme avec un clic.
+
+**Repère** règle la finesse du suivi : un repère par mesure convient en général ; toutes les 2 ou 4 mesures, la grille est plus régulière et « Caler » corrige davantage le batteur ; à chaque temps, elle le suit de plus près. La détection ne déplace et n'étire rien : ni l'audio, ni le MIDI, ni les marqueurs, et la grille des autres morceaux du projet reste en place. Un seul Ctrl+Z l'annule. Dans un passage sans batterie, le tempo est supposé régulier ; les changements de signature en cours de morceau restent à poser à la main.
+
+Les guitares et la basse enregistrées avec la batterie restent synchronisées avec elle après la détection ; « Caler » déplace ensuite les coups de batterie, pas les autres instruments.
 
 **Réglages** (clic droit sur un curseur : valeur par défaut)
 - **Force** : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
@@ -114,7 +126,7 @@ Changer un réglage et recliquer sur **Caler** refait le passage à partir de la
 
 **Pistes MIDI de DeBleed** : leurs notes suivent le calage, pour que les déclencheurs restent sur les coups. Les pistes « <piste> - Spike » sont prises aussi.
 
-**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; pas de batterie jouée sans clic (il faut d'abord une tempo map). Traite un morceau à la fois plutôt qu'un album entier : chaque coup crée une tranche par piste. Au-delà de 20 000 items, le script demande confirmation. Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
+**Limites** : pas d'items avec stretch markers, enveloppe de prise ou verrou (le script le signale) ; en double grosse caisse très rapide, un coup noyé dans la résonance du précédent peut échapper à la détection. Traite un morceau à la fois plutôt qu'un album entier : chaque coup crée une tranche par piste. Au-delà de 20 000 items, le script demande confirmation. Une fois le résultat validé, un glue par piste remplace les tranches par un seul fichier (la restauration n'est alors plus possible).
 
 Réglages avancés en tête du script. Pas d'extension requise.
 
