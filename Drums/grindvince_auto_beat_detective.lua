@@ -1,8 +1,13 @@
 -- @description grindvince_auto_beat_detective : cale une batterie multipiste sur la grille par découpe, sans time-stretch
--- @version 1.5
+-- @version 1.6
 -- @author Vincent (grindvince)
 -- @link https://github.com/grindvince/reaper-scripts
 -- @changelog
+--   v1.6 : batterie jouée sans click : « Détecter le tempo » trouve le tempo moyen et pose une grille régulière, à tempo
+--          unique ; « Caler » y ramène chaque coup sur son vrai temps, même si le batteur s'en écarte de plusieurs
+--          secondes ; le premier et le dernier coup gardent leur place ; bouton « Tempo » pour choisir un autre tempo
+--          (187 au lieu de 187,34) ; la grille qui suit le batteur (1.5) reste disponible : éteindre « Grille régulière » ;
+--          corrige « aucun item audio » quand on passait d'une sélection temporelle à tout le morceau
 --   v1.5 : batterie jouée sans click : « Détecter le tempo » écoute le passage et pose une grille qui suit le batteur
 --          (repères de tempo de REAPER), puis « Caler » travaille dessus ; l'audio, le MIDI, les marqueurs et la grille
 --          des autres morceaux ne bougent pas ; corrections d'un clic : ÷ 2, × 2, ternaire, 1er temps au curseur,
@@ -43,9 +48,10 @@
 --   Changer un réglage et recliquer sur « Caler » refait ce passage à partir de la prise d'origine. Les voisins ne
 --   bougent pas. Un passage déjà calé retrouve ses réglages quand on le resélectionne.
 --
---   Morceau joué sans click : choisis le morceau (un seul à la fois), « Détecter le tempo », écoute avec le métronome,
---   corrige d'un clic si besoin (÷ 2, × 2, 1er temps au curseur...), puis « Caler ». La grille de REAPER suit le
---   batteur ; rien n'est déplacé ni étiré par la détection.
+--   Morceau joué sans click : choisis le morceau entier (un seul à la fois), « Détecter le tempo », puis « Caler » : la
+--   batterie est ramenée au tempo moyen, sur une grille régulière. Vérifie au métronome et corrige d'un clic si besoin
+--   (÷ 2, × 2, 1er temps au curseur...). Les autres instruments enregistrés en même temps ne suivent pas.
+--   « Grille régulière » éteint : c'est la grille de REAPER qui suit le batteur, et la batterie bouge à peine.
 --
 --   - Force : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
 --   - Tolérance : les coups déjà à moins de X ms de la grille ne sont pas touchés.
@@ -117,7 +123,7 @@ local SUIVIS = {                -- nom, temps ou mesures entre deux repères de 
 ----------------------------------------------------------------------
 local DEFAUTS = {
   grille = 4, force = 100, tol = 3, ecart_max = 50, hum = 0, place = 0, fondu = 5, marge = 5,
-  marq = 1, group = 1, midi = 1, graine = 1, mesure = 4, suivi = 2, bpm_vu = 0,
+  marq = 1, group = 1, midi = 1, graine = 1, mesure = 4, fixe = 1, suivi = 2, bpm_vu = 0,
 }
 local S = {}
 for k, v in pairs(DEFAUTS) do S[k] = tonumber(R.GetExtState(SECTION, k)) or v end
@@ -323,7 +329,8 @@ local function lire_etat(item)
   for i = 3, 16 do n[i] = tonumber(c[i]) end
   return { id = c[2], ancre = n[3], rs = n[4], re = n[5], grp = n[6], fi = n[7], fia = n[8], fis = n[9],
            fo = n[10], foa = n[11], fos = n[12], o = n[13], coup = n[14], fondu = n[15], cible = n[16],   -- o = nil : tête
-           reg = c[17] ~= "-" and c[17] or nil, lim = tonumber(c[18] or "") }   -- réglages utilisés, fin du passage calé
+           reg = c[17] ~= "-" and c[17] or nil, lim = tonumber(c[18] or ""),    -- réglages utilisés, fin du passage calé
+           dec = tonumber(c[19] or "") or 0 }                                   -- décalage posé par le script
 end
 
 local function ecrire_etat(p)
@@ -332,7 +339,8 @@ local function ecrire_etat(p)
   R.GetSetMediaItemInfo_String(p.item, ITEM_KEY, table.concat({ "2", r.id, ("%.12f"):format(r.ancre),
     ("%.12f"):format(r.rs), ("%.12f"):format(r.re), f(r.grp), f(r.fi), f(r.fia), f(r.fis), f(r.fo), f(r.foa), f(r.fos),
     p.tete and "H" or ("%.12f"):format(p.o), p.coup and ("%.12f"):format(p.coup) or "H", f(p.fondu or 0),
-    p.cible and ("%.12f"):format(p.cible) or "H", p.cible and p.reg or "-", p.cible and p.lim and ("%.12f"):format(p.lim) or "-" }, "|"), true)
+    p.cible and ("%.12f"):format(p.cible) or "H", p.cible and p.reg or "-", p.cible and p.lim and ("%.12f"):format(p.lim) or "-",
+    ("%.9f"):format(p.d or 0) }, "|"), true)
 end
 
 local function freq_source(take)
@@ -369,7 +377,7 @@ local function lire_piste(tr)
       local len = R.GetMediaItemInfo_Value(item, "D_LENGTH")
       local ancre = pos - R.GetMediaItemTakeInfo_Value(tk, "D_STARTOFFS") / R.GetMediaItemTakeInfo_Value(tk, "D_PLAYRATE")
       local e = lire_etat(item)
-      if e and abs(ancre - e.ancre) > DECALAGE_MAX then e = nil end
+      if e and abs(ancre - e.ancre - e.dec) > DECALAGE_MAX then e = nil end
       local p = { item = item, pos = pos, len = len }
       if e then
         p.d = ancre - e.ancre
@@ -466,6 +474,119 @@ local function carte(tranches, cale)
 end
 
 ----------------------------------------------------------------------
+-- TEMPO FIXE : un morceau joué sans click, ramené sur une grille régulière. L'écart entre le batteur et cette grille
+-- atteint vite plusieurs temps : la ligne la plus proche ne veut plus rien dire. Le projet garde donc, pour chaque
+-- morceau détecté, sur quel temps le batteur se trouve à chaque instant. Une battue ne sert que tant que la grille
+-- posée avec elle est en place et que l'audio n'a pas été déplacé.
+--   { id, t0 (première barre), bpm, fin, n = { { t (temps d'origine), q (noires depuis t0) } }, ancres }
+----------------------------------------------------------------------
+local TEMPS_LIBRE = 5                                   -- s, autour du premier et du dernier coup : même décalage qu'eux
+local function ancres_de(a, b)                          -- position des enregistrements joués entre a et b
+  local t, vu, ref = {}, {}, piste_ref()
+  for _, p in ipairs(ref and lire_piste(ref) or {}) do
+    if not vu[p.rac] and p.rac.re > a and p.rac.rs < b then vu[p.rac] = true; t[#t + 1] = p.rac.ancre end
+  end
+  return t
+end
+
+local function liste_battues()
+  local _, v = R.GetProjExtState(0, SECTION, "battues")
+  local t = {}
+  for id in (v or ""):gmatch("[^,]+") do
+    local _, x = R.GetProjExtState(0, SECTION, "battue_" .. id)
+    local t0, bpm, fin, nd, anc = (x or ""):match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|(.*)$")
+    if t0 then
+      local b = { id = id, t0 = tonumber(t0), bpm = tonumber(bpm), fin = tonumber(fin), n = {}, ancres = {} }
+      for a, q in nd:gmatch("([^,;]+),([^,;]+)") do b.n[#b.n + 1] = { tonumber(a), tonumber(q) } end
+      for x in anc:gmatch("[^;]+") do b.ancres[#b.ancres + 1] = tonumber(x) end
+      if #b.n >= 2 then t[#t + 1] = b end
+    end
+  end
+  return t
+end
+
+local memo_battues
+local function oublier_battues() memo_battues = nil end
+
+-- Battues utilisables. Une battue dont la grille a disparu (annulation, tempo changé à la main) ou dont l'audio a bougé
+-- est gardée à part, pour prévenir.
+local function battues()
+  local n = R.GetProjectStateChangeCount(0)
+  if memo_battues and memo_battues.n == n then return memo_battues end
+  local m = { n = n, perdues = {} }
+  for _, b in ipairs(liste_battues()) do
+    local fin = min(b.fin, b.t0 + b.n[#b.n][2] * 60 / b.bpm)           -- dernier coup : après lui, la suite peut commencer
+    local q0, q1 = R.TimeMap2_timeToQN(0, b.t0), R.TimeMap2_timeToQN(0, fin)
+    local _, deb = R.TimeMap_QNToMeasures(0, q0 + 1e-6)
+    local qm = R.TimeMap2_timeToQN(0, (b.t0 + fin) / 2)
+    local grille = abs(deb - q0) < 0.002 and abs(q1 - q0 - (fin - b.t0) * b.bpm / 60) < 0.002
+                   and abs(qm - (q0 + q1) / 2) < 0.002
+    local son = true
+    for _, x in ipairs(ancres_de(b.n[1][1], b.n[#b.n][1])) do
+      local connu = false
+      for _, y in ipairs(b.ancres) do connu = connu or abs(x - y) < 0.002 end
+      son = son and connu
+    end
+    if grille and son then m[#m + 1] = b
+    else b.pourquoi = grille and "son" or "grille"; m.perdues[#m.perdues + 1] = b end
+  end
+  memo_battues = m
+  return m
+end
+
+local function interpoler(n, x, de, vers)               -- pente 1 au-delà des bouts : géré par l'appelant
+  local a, b = 1, #n - 1
+  while a < b do
+    local m = (a + b + 1) // 2
+    if n[m][de] <= x then a = m else b = m - 1 end
+  end
+  local p, q = n[a], n[a + 1]
+  return p[vers] + (q[vers] - p[vers]) * (x - p[de]) / (q[de] - p[de])
+end
+
+-- La battue où tombe t, sinon la plus proche à moins de TEMPS_LIBRE ; x : t ramené entre son premier et son dernier coup
+local function battue_a(t, deb, fin)
+  local res, x, mini
+  for _, b in ipairs(battues()) do
+    local y = max(deb(b), min(fin(b), t))
+    local e = abs(t - y)
+    if e <= TEMPS_LIBRE and (not mini or e < mini) then res, x, mini = b, y, e end
+  end
+  return res, x
+end
+
+-- Temps d'origine -> temps que le même instant aurait à tempo fixe (sans battue : inchangé)
+local function a_tempo_fixe(t)
+  local b, x = battue_a(t, function(b) return b.n[1][1] end, function(b) return b.n[#b.n][1] end)
+  if not b then return t end
+  return b.t0 + interpoler(b.n, x, 1, 2) * 60 / b.bpm + t - x, b
+end
+
+local function temps_origine(t)                         -- l'inverse
+  local b, x = battue_a(t, function(b) return b.t0 + b.n[1][2] * 60 / b.bpm end, function(b) return b.t0 + b.n[#b.n][2] * 60 / b.bpm end)
+  if not b then return t end
+  return interpoler(b.n, (x - b.t0) * b.bpm / 60, 2, 1) + t - x, b
+end
+
+-- Enregistre la battue d'un morceau (ou l'efface si n est nil) ; celles qui le recouvrent sont remplacées
+local function garder_battue(a, b, t0, bpm, fin, n)
+  local ids, libre = {}, 1
+  for _, x in ipairs(liste_battues()) do
+    if x.n[1][1] < b and x.n[#x.n][1] > a then R.SetProjExtState(0, SECTION, "battue_" .. x.id, "")
+    else ids[#ids + 1] = x.id; libre = max(libre, tonumber(x.id) + 1) end
+  end
+  if n then
+    local nd, anc = {}, ancres_de(a, b)
+    for i, x in ipairs(n) do nd[i] = ("%.6f,%.6f"):format(x[1], x[2]) end
+    for i, x in ipairs(anc) do anc[i] = ("%.6f"):format(x) end
+    R.SetProjExtState(0, SECTION, "battue_" .. libre, ("%.12f|%.12f|%.12f|%s|%s"):format(t0, bpm, fin, table.concat(nd, ";"), table.concat(anc, ";")))
+    ids[#ids + 1] = libre
+  end
+  R.SetProjExtState(0, SECTION, "battues", table.concat(ids, ","))
+  oublier_battues()
+end
+
+----------------------------------------------------------------------
 -- PASSAGES À TRAITER : items sélectionnés, limités à la sélection temporelle s'il y en a une
 --   Zone : { a, b (pour l'affichage), g, d (bords gauche et droit), items }. Un bord est
 --   { ligne = t } : un temps posé sur la grille ou choisi à la main. Un coup est dedans si la ligne qu'il vise l'est :
@@ -492,7 +613,9 @@ local function ligne_du_bord(it, t, cote)
   end
 end
 
-local function bornes(z) return z.g.ligne or z.g.orig, z.d.ligne or z.d.orig end
+local function bornes(z)                                 -- en temps d'origine
+  return z.g.ligne and temps_origine(z.g.ligne) or z.g.orig, z.d.ligne and temps_origine(z.d.ligne) or z.d.orig
+end
 
 -- o : temps d'origine, t : ligne visée ou place finale, c : attaque du coup. Renvoie : dedans ?, après la zone ?
 -- Entre deux items coupés, un coup dont l'attaque tombe juste avant la coupe appartient à celui qui le joue, le second.
@@ -514,6 +637,16 @@ end
 local function calculer_zones()
   local ta, tb = R.GetSet_LoopTimeRange2(0, false, false, 0, 0, false)
   local temps = tb - ta > 0.01
+  -- morceau à ramener à tempo fixe, pas encore calé : la sélection temporelle désigne l'audio tel qu'il a été joué
+  local function bord_temps(t)
+    local _, b = temps_origine(t)
+    local ref = b and piste_ref()
+    if not ref then return { ligne = t } end
+    for _, p in ipairs(lire_piste(ref)) do
+      if p.cible and p.coup > b.n[1][1] - 0.03 and p.coup < b.n[#b.n][1] + 0.03 then return { ligne = t } end
+    end
+    return { orig = t, temps = true }
+  end
   local liste, autres = {}, {}
   for _, l in ipairs(lignes) do
     for i = 0, R.CountTrackMediaItems(l.piste) - 1 do
@@ -527,7 +660,7 @@ local function calculer_zones()
   end
   if #liste == 0 then liste = autres end
   if #liste == 0 then
-    if temps then return { { a = ta, b = tb, g = { ligne = ta }, d = { ligne = tb } } }, "sélection temporelle" end
+    if temps then return { { a = ta, b = tb, g = bord_temps(ta), d = bord_temps(tb) } }, "sélection temporelle" end
     return {}, "", "Sélectionne des items ou un temps dans REAPER, ou clique sur « Tout sélectionner »."
   end
 
@@ -558,13 +691,13 @@ local function calculer_zones()
   local zones, limite = {}, false
   for _, c in ipairs(blocs) do
     local z = { a = c.a, b = c.b, items = true }
-    if temps and ta > c.a - 0.002 then z.a, z.g, limite = ta, { ligne = ta }, true
+    if temps and ta > c.a - 0.002 then z.a, z.g, limite = ta, bord_temps(ta), true
     else
       local p = tranche(c.pre)
       z.g = bord(c.pre.it, c.a, p, p and p.o or c.a)
       z.va = p and p.cible
     end
-    if temps and tb < c.b + 0.002 then z.b, z.d, limite = tb, { ligne = tb }, true
+    if temps and tb < c.b + 0.002 then z.b, z.d, limite = tb, bord_temps(tb), true
     else
       local q = tranche(c.der)
       local n = q and q.suiv and q.suiv.rac == q.rac and q.suiv
@@ -1192,8 +1325,57 @@ local function lire_battue(coups, avance)
   return B
 end
 
+-- Tempo fixe : un seul repère. Le premier et le dernier coup gardent leur place, le tempo est donc la moyenne exacte du
+-- morceau (ou B.duree, s'il a été choisi à la main : seul le premier coup garde alors sa place). Les lignes ne dépendent
+-- ni du niveau ni du premier temps : corriger ces deux-là ne déplace aucune ligne. B.noeuds : où en est le batteur.
+local function regulier(B)
+  local k1, k2 = B.k[1], B.k[#B.k]
+  if k2 - k1 < 8 then return nil end
+  if not B.noeuds then
+    local N, L = {}, k1
+    while true do
+      N[#N + 1] = { L = L, t = instant(B, L, 8) }
+      if L >= k2 - 1e-6 then break end
+      L = L + 8 <= k2 - 2 and L + 8 or k2
+    end
+    for i, x in ipairs(N) do                                    -- filet de sécurité : jamais de tempo aberrant
+      local p = N[i - 1]
+      if p then
+        local du = (x.L - p.L) / B.f
+        if not x.t or x.t - p.t < 0.5 * du or x.t - p.t > 2 * du then x.t = p.t + du end
+      elseif not x.t then return nil end
+    end
+    B.noeuds = N
+  end
+  local N, mes = B.noeuds, S.mesure * B.npt
+  local t1 = N[1].t
+  B.duree_moyenne = (N[#N].t - t1) / (k2 - k1)                  -- durée d'une case
+  local P = B.duree or B.duree_moyenne
+  local L0 = B.un + floor((k1 - B.un) / mes + 1e-6) * mes
+  local Lf = L0 + math.ceil((k2 - L0) / mes + 1e-6) * mes
+  while t1 + (L0 - k1) * P < -1e-6 do L0 = L0 + mes end         -- levée avant le début du projet : mesure suivante
+  if Lf <= L0 then return nil end
+  local res = { { t = t1 + (L0 - k1) * P, bpm = 60 / (P * B.npt), temps = (Lf - L0) / B.npt } }
+  local mn, mx, ecart = huge, 0, 0
+  for i, x in ipairs(N) do
+    ecart = max(ecart, abs(t1 + (x.L - k1) * P - x.t))
+    if i > 1 and x.L - N[i - 1].L >= 4 then
+      local b = 60 * (x.L - N[i - 1].L) / B.npt / (x.t - N[i - 1].t)
+      mn, mx = min(mn, b), max(mx, b)
+    end
+  end
+  res.fin, res.mn, res.mx, res.moyen, res.ecart = t1 + (Lf - k1) * P, mn, mx, res[1].bpm, ecart
+  res.mesures = floor((Lf - L0) / mes + 0.5)
+  res.fixe, res.allonge = true, (k2 - k1) * (P - B.duree_moyenne)
+  res.pas = mes * P
+  res.noeuds = {}
+  for i, x in ipairs(N) do res.noeuds[i] = { x.t, (x.L - L0) / B.npt } end
+  return res
+end
+
 -- Repères de tempo : { t, temps (noires jusqu'au suivant), bpm }, et fin du dernier
 local function reperes(B)
+  if S.fixe == 1 then return regulier(B) end
   local mes = S.mesure * B.npt
   local sv = SUIVIS[S.suivi]
   local pas = sv.temps and sv.temps * B.npt or sv.mesures * mes
@@ -1248,12 +1430,13 @@ end
 -- Un coup déjà calé hors de la zone (fixe) garde sa ligne, même si elle n'existe pas dans la grille choisie ici :
 -- il renseigne sur l'avance ou le retard du batteur à l'entrée et à la sortie du passage. habitude : écarts des coups
 -- déjà calés plus loin dans le morceau, pour situer l'avance ou le retard moyen d'un passage court.
+-- u : temps du coup une fois ramené à tempo fixe (celui du coup, sinon).
 local memo_suivi, n_memo = {}, 0
 local function suivre(coups, div, habitude)
   local n = #coups
   if n == 0 then return end
   local h = 0
-  for _, c in ipairs(coups) do h = (h * 31 + floor(c.ref * 1e5) + (c.fixe and floor(c.fixe * 1e4) + 7 or 0)) % 1000000007 end
+  for _, c in ipairs(coups) do h = (h * 31 + floor(c.u * 1e5) + (c.fixe and floor(c.fixe * 1e4) + 7 or 0)) % 1000000007 end
   for _, x in ipairs(habitude) do h = (h * 31 + floor(x * 1e5) + 20011) % 1000000007 end
   local cle = n .. ";" .. div .. ";" .. h .. ";" .. R.GetProjectStateChangeCount(0)
   if memo_suivi[cle] then
@@ -1263,12 +1446,12 @@ local function suivre(coups, div, habitude)
   -- lignes possibles pour chaque coup
   local etats = {}
   for i, c in ipairs(coups) do
-    local qn = R.TimeMap2_timeToQN(0, c.ref)
+    local qn = R.TimeMap2_timeToQN(0, c.u)
     local _, deb, fin = R.TimeMap_QNToMeasures(0, qn)
     local k0 = floor((qn - deb) / div + 0.5)
     local t0 = R.TimeMap2_QNToTime(0, deb + k0 * div)
     c.case = R.TimeMap2_QNToTime(0, deb + (k0 + 1) * div) - t0
-    local lim = max(SUIVI.portee, 0.55 * c.case)
+    local lim = max(c.b and 0 or SUIVI.portee, 0.55 * c.case)      -- à tempo fixe, la battue dit déjà où en est le batteur
     local l, large = {}, math.ceil(lim / c.case)
     for k = k0 - large, k0 + large do
       local q = deb + k * div
@@ -1277,10 +1460,10 @@ local function suivre(coups, div, habitude)
         q = d2 + floor((q - d2) / div + 0.5) * div
       end
       local t = R.TimeMap2_QNToTime(0, q)
-      if t >= 0 and abs(c.ref - t) <= lim then l[#l + 1] = { t = t, o = c.ref - t, r = rang(q - d2) } end
+      if t >= 0 and abs(c.u - t) <= lim then l[#l + 1] = { t = t, o = c.u - t, r = rang(q - d2) } end
     end
-    if c.fixe then l = { { t = c.fixe, o = c.ref - c.fixe, r = 0 } } end
-    if #l == 0 then l[1] = { t = t0, o = c.ref - t0, r = 0 } end
+    if c.fixe then l = { { t = c.fixe, o = c.u - c.fixe, r = 0 } } end
+    if #l == 0 then l[1] = { t = t0, o = c.u - t0, r = 0 } end
     etats[i] = l
   end
   local v0, vd, vm = 2 * SUIVI.gigue ^ 2, SUIVI.derive ^ 2, 2 * SUIVI.moyen ^ 2
@@ -1320,7 +1503,7 @@ local function suivre(coups, div, habitude)
     return t[(#t + 1) // 2]
   end
   local meilleur
-  for _, depart in ipairs({ 0, -0.03, 0.03, -0.06, 0.06 }) do
+  for _, depart in ipairs(coups[1].b and { 0 } or { 0, -0.03, 0.03, -0.06, 0.06 }) do
     local mu, choix, cout, F = depart, nil, nil, nil
     for _ = 1, 3 do
       choix, cout, F = parcourir(mu)
@@ -1425,7 +1608,7 @@ local function faire_plan(z, ctx)
   local coups, i = {}, 1
   while forts[i] do
     local h = forts[i]
-    local fen = min(GROUPE_MAX, 0.35 * longueur_case(h.t, div))
+    local fen = min(GROUPE_MAX, 0.35 * longueur_case(a_tempo_fixe(h.t), div))
     local c = { t = h.t, deb = h.deb, fin = h.t, ref = h.t }
     local par_l, double, fort = { [h.l] = true }, false, h
     i = i + 1
@@ -1440,6 +1623,7 @@ local function faire_plan(z, ctx)
     c.pistes, c.flam = par_l, double
     if double then c.ref = fort.t                                -- flam : le coup principal
     elseif c.fin - c.t > 0.005 then c.ref = (c.t + c.fin) / 2 end  -- moins de 5 ms : même coup, ou repisse
+    c.u, c.b = a_tempo_fixe(c.ref)
     coups[#coups + 1] = c
   end
 
@@ -1463,6 +1647,7 @@ local function faire_plan(z, ctx)
       local dedans = p.cible and tranche_dans_zone(z, p)
       if not c and (p.cible and not dedans or not analysee(p.coup)) then
         c = { t = p.coup, deb = p.coup, fin = p.coup, ref = p.coup, pistes = {} }
+        c.u, c.b = a_tempo_fixe(p.coup)
         ajouts[#ajouts + 1] = c
       end
       if c and not c.p then
@@ -1480,7 +1665,9 @@ local function faire_plan(z, ctx)
       local q = tranches[k0]
       local cale = q and (q.d ~= 0 or (q.cible and q.lim and c.deb - marge < q.lim - 0.002))
       if cale and not dans_zone(z, c.t, c.ref + q.d, c.t) then
-        c.hors, c.cible, c.dev, c.tend, c.sur, c.case = true, c.ref + q.d, -q.d, -q.d, huge, longueur_case(c.ref, div)
+        c.hors, c.cible, c.sur, c.case = true, c.ref + q.d, huge, longueur_case(c.u, div)
+        c.dev = c.u - c.cible
+        c.tend = c.dev
       end
     end
     if not c.hors then libres[#libres + 1] = c end
@@ -1488,7 +1675,7 @@ local function faire_plan(z, ctx)
   local habitude = {}
   for _, p in ipairs(tranches) do
     if p.cible and p.coup > oa - HABITUDE and p.coup < ob + HABITUDE and not (p.coup > wa and p.coup < wb) then
-      habitude[#habitude + 1] = p.coup - p.cible
+      habitude[#habitude + 1] = a_tempo_fixe(p.coup) - p.cible
     end
   end
   suivre(libres, div, habitude)
@@ -1515,7 +1702,7 @@ local function faire_plan(z, ctx)
     end
   end
 
-  local plan = { z = z, coupes = {}, doutes = {}, n = 0, bouges = 0, places = 0, somme = 0, maxi = 0, avances = {},
+  local plan = { z = z, coupes = {}, doutes = {}, n = 0, bouges = 0, places = 0, somme = 0, maxi = 0, derive = 0, avances = {},
                  fondu = fondu, marge = marge }
   local alea = hasard(S.graine)
   local sr = freq_projet()
@@ -1544,7 +1731,9 @@ local function faire_plan(z, ctx)
       local nd = c.dev
       if abs(c.dev) > S.tol / 1000 then nd = c.dev * (1 - S.force / 100) end
       nd = nd + S.place / 1000 + hz * S.hum / 1000
-      local d = floor((nd - c.dev) * sr + 0.5) / sr
+      local derive = c.u - c.ref                              -- ce que le tempo fixe demande déjà
+      plan.derive = max(plan.derive, abs(derive))
+      local d = floor((nd - c.dev + derive) * sr + 0.5) / sr
       local pourquoi
       if abs(c.dev - c.tend) > S.ecart_max / 100 * c.case or c.sur < SUIVI.sur then pourquoi = "loin" end
       if c.doute then pourquoi = "double" end
@@ -1553,7 +1742,7 @@ local function faire_plan(z, ctx)
         local place = c.deb - marge - coups[k - 1].fin
         local d2 = max(dp - max(0, place - APRES_COUP), min(dp + max(0, place - fondu - 0.012), d))
         if abs(d2 - d) > 0.003 then
-          plan.doutes[#plan.doutes + 1] = { t = c.t + d2, txt = ("trop serré, reste %+d ms"):format(floor((c.dev + d2) * 1000 + 0.5)) }
+          plan.doutes[#plan.doutes + 1] = { t = c.t + d2, txt = ("trop serré, reste %+d ms"):format(floor((c.dev + d2 - derive) * 1000 + 0.5)) }
         end
         d = floor(d2 * sr + 0.5) / sr
       end
@@ -1562,8 +1751,8 @@ local function faire_plan(z, ctx)
         local der = plan.coupes[#plan.coupes]
         if der then der.fin = c.fin end
         if pourquoi then plan.doutes[#plan.doutes + 1] = { t = c.t + dp, txt = ("%+d ms"):format(floor(c.dev * 1000 + 0.5)) }
-        elseif not c.flam and abs(c.dev + dp) > ECART_FUTS then
-          plan.doutes[#plan.doutes + 1] = { t = c.t + dp, txt = ("fût à %+d ms"):format(floor((c.dev + dp) * 1000 + 0.5)) }
+        elseif not c.flam and abs(c.dev + dp - derive) > ECART_FUTS then
+          plan.doutes[#plan.doutes + 1] = { t = c.t + dp, txt = ("fût à %+d ms"):format(floor((c.dev + dp - derive) * 1000 + 0.5)) }
         end
       else
         local delta = d - dp
@@ -1584,8 +1773,8 @@ local function faire_plan(z, ctx)
         dp = d
       end
       if abs(c.d) > 0.0005 then plan.bouges = plan.bouges + 1 else plan.places = plan.places + 1 end
-      plan.somme = plan.somme + abs(c.d)
-      plan.maxi = max(plan.maxi, abs(c.d))
+      plan.somme = plan.somme + abs(c.d - derive)
+      plan.maxi = max(plan.maxi, abs(c.d - derive))
     elseif c.apres and not plan.fin and c.t < ob + VOISIN then
       plan.fin = { o = c.o or c.deb - marge, coup = c.ref }
     end
@@ -1603,7 +1792,7 @@ local function faire_plan(z, ctx)
     plan.fin = { o = borne, coup = plan.fin and plan.fin.o < borne + 1e-6 and plan.fin.coup or nil, bord = z.d.borne and true }
   end
   if not plan.fin then
-    plan.fin = { o = z.d.orig or z.d.ligne - marge }
+    plan.fin = { o = z.d.orig or ob - marge }
     if der then plan.fin.o = max(plan.fin.o, der.fin + 0.02) end
   end
   if z.d.coupe and plan.fin.coup then                        -- ce coup est celui de l'item d'après : il le suit
@@ -1640,7 +1829,7 @@ end
 -- Plans de tous les passages choisis, et leurs chiffres réunis
 local function faire_plans(zones)
   for _, l in ipairs(lignes) do l.n = nil end
-  local ctx, t = contexte(), { n = 0, bouges = 0, places = 0, somme = 0, maxi = 0, coupes = 0, doutes = 0 }
+  local ctx, t = contexte(), { n = 0, bouges = 0, places = 0, somme = 0, maxi = 0, derive = 0, coupes = 0, doutes = 0 }
   local av = {}
   for _, l in ipairs(lignes) do if l.det ~= "non" then l.n = 0 end end
   for i, z in ipairs(zones) do
@@ -1651,6 +1840,7 @@ local function faire_plans(zones)
     end
     t[i] = p
     for _, k in ipairs({ "n", "bouges", "places", "somme" }) do t[k] = t[k] + p[k] end
+    t.derive = max(t.derive, p.derive)
     t.maxi, t.coupes, t.doutes = max(t.maxi, p.maxi), t.coupes + #p.coupes, t.doutes + #p.doutes
     for _, a in ipairs(p.avances) do av[#av + 1] = a end
   end
@@ -1885,7 +2075,7 @@ local function appliquer_piste(tr, plan, groupe)
       if c.vieux then voulu = c.vieux.sel end
       if z.items and choisie and C[1] then
         if c.o >= C[1].o - 0.003 and c.o < cE.o - 0.003 then voulu = true
-        elseif not c.vieux and z.d.orig and c.o >= cE.o - 0.003 then voulu = false
+        elseif not c.vieux and z.d.orig and not z.d.temps and c.o >= cE.o - 0.003 then voulu = false
         elseif not c.vieux and z.d.borne and c.o >= cE.o - 0.003 then voulu = false end
       end
       if R.IsMediaItemSelected(c.item) ~= voulu then R.SetMediaItemSelected(c.item, voulu) end
@@ -2045,6 +2235,7 @@ local function resume_plan(p)
     local av = floor(abs(p.avance) * 1000 + 0.5)
     t = t .. (" (moy. %.0f ms, max %.0f ms)"):format(p.somme / p.n * 1000, p.maxi * 1000)
     if av >= 5 then t = t .. (" - batteur %d ms en %s"):format(av, p.avance < 0 and "avance" or "retard") end
+    if p.derive > 0.02 then t = t .. (" - dérive rattrapée : %s"):format(p.derive < 1 and ("%d ms"):format(floor(p.derive * 1000 + 0.5)) or ("%.1f s"):format(p.derive)) end
   end
   return t
 end
@@ -2130,7 +2321,11 @@ local function preparer(zones)
             local u, v = t[1], t[2]
             if u < a and audio_decale(tranches, u, min(v, a)) then u = a end
             if v > b and audio_decale(tranches, max(u, b), v) then v = b end
-            if v - u > 0.001 then
+            local joue = #zs == 0                                -- déjà analysée ailleurs : un bout sans audio n'a rien à dire
+            for _, p in ipairs(joue and {} or tranches) do joue = joue or p.rac.rs < v + 0.05 and p.rac.re > u - 0.05 end
+            if v - u > 0.001 and not joue then
+              l.zones[#l.zones + 1] = { a = u, b = v, cands = {}, sig = signature(tranches, u, v) }
+            elseif v - u > 0.001 then
               res[#res + 1] = { l = l, a = u, b = v }
               faits[#faits + 1] = { a = u, b = v }
               table.sort(faits, function(x, y) return x.a < y.a end)
@@ -2192,9 +2387,37 @@ end
 
 local function combien(zones) return #zones > 1 and (" %d passages."):format(#zones) or "" end
 
+-- Morceau à tempo fixe : l'écart se compte en secondes, un calage partiel au départ n'aurait pas de raccord possible
+local function obstacle_tempo(zones)
+  local ref = piste_ref()
+  local tranches = ref and lire_piste(ref) or {}
+  local function calees(b, mini)
+    for _, p in ipairs(tranches) do
+      if p.cible and p.coup > b.n[1][1] - 0.03 and p.coup < b.n[#b.n][1] + 0.03 and abs(p.d) >= mini then return true end
+    end
+  end
+  for _, z in ipairs(zones) do
+    local oa, ob = bornes(z)
+    for _, b in ipairs(battues()) do
+      local t1, t2, derive = b.n[1][1], b.n[#b.n][1], 0
+      for _, x in ipairs(b.n) do derive = max(derive, abs(a_tempo_fixe(x[1]) - x[1])) end
+      if t1 < ob and t2 > oa and derive > 0.05 and (oa > t1 + 0.05 or ob < t2 - 0.05) and not calees(b, 0) then
+        return "Tempo fixe : cale d'abord tout le morceau où le tempo a été détecté. Ensuite, tu pourras reprendre des passages."
+      end
+    end
+    for _, b in ipairs(battues().perdues) do
+      if b.pourquoi == "grille" and b.n[1][1] < ob and b.n[#b.n][1] > oa and calees(b, DECALAGE_MAX) then
+        return "La grille de ce morceau a changé depuis son calage à tempo fixe : sélectionne-le en entier et relance « Détecter le tempo »."
+      end
+    end
+  end
+end
+
 local function caler()
   local zones = hors(zones_ou_erreur)
   if not zones or not hors(detection_active) then return end
+  local pb = hors(function() return obstacle_tempo(zones) end)
+  if pb then dire(pb, true) return end
   preparer(zones)
   hors(function()
     local p = faire_plans(zones)
@@ -2218,6 +2441,14 @@ end
 local function restaurer_ici()
   local zones = zones_ou_erreur()
   if not zones then return end
+  for _, p in ipairs(piste_ref() and lire_piste(piste_ref()) or {}) do
+    for _, z in ipairs(zones) do
+      local q = p.suiv
+      if q and tranche_dans_zone(z, p) ~= tranche_dans_zone(z, q) and abs((tranche_dans_zone(z, p) and q or p).d) > DECALAGE_MAX then
+        dire("Ce morceau est ramené à tempo fixe : sélectionne-le en entier pour le restaurer.", true) return
+      end
+    end
+  end
   appliquer(plans_vides(zones), "prise d'origine")
   local ref, ecart = piste_ref(), 0                     -- voisins toujours calés : le raccord peut s'entendre
   for _, p in ipairs(ref and lire_piste(ref) or {}) do
@@ -2418,7 +2649,23 @@ local function poser_grille(titre)
   for _, r in ipairs(rep) do
     if r.bpm < 20 or r.bpm > 900 then dire("Tempo hors limites : essaie « ÷ 2 » ou « × 2 ».", true) return end
   end
-  if rep[1].t < 1e-4 then rep[1].t = 0 end
+  if rep[1].t < 1e-4 and not rep.fixe then rep[1].t = 0 end
+  rep[1].t = max(0, rep[1].t)
+  if rep.fixe and abs(rep.allonge) > 0.01 then                       -- tempo choisi à la main : la fin du morceau se déplace
+    local bout, place = B.t[#B.t], B.limite and B.limite - B.t[#B.t] - 0.05 or huge
+    if rep.allonge > 0 then
+      for _, l in ipairs(lignes) do
+        for _, p in ipairs(l.genre == "audio" and lire_piste(l.piste) or {}) do
+          if p.tete and p.rac.rs > bout + 0.3 then place = min(place, p.pos - bout - 0.5) end
+        end
+      end
+    end
+    if abs(rep.allonge) > place then
+      dire(("À ce tempo, le morceau finirait %.1f s plus %s et il n'y a pas la place jusqu'à la suite. Rien n'a changé."):format(abs(rep.allonge),
+        rep.allonge > 0 and "tard" or "tôt"), true)
+      return false
+    end
+  end
   local refaire = B.avant and B.empreinte == empreinte_carte()       -- correction : repart de la grille d'avant
   R.Undo_BeginBlock2(0)
   R.PreventUIRefresh(1)
@@ -2468,12 +2715,17 @@ local function poser_grille(titre)
         end
         nb = nb + r.temps
       end
+      for i = 1, rep.fixe and 3 or 0 do
+        local t = rep[1].t + floor(rep.mesures * i / 4) * rep.pas
+        if abs(barre_a(t) - t) > 0.001 then error({ txt = ("REAPER n'a pas accepté la grille (barre à %.2f s). Rien n'a changé."):format(t) }) end
+      end
       if reprise and abs(barre_a(reprise.t) - reprise.t) > 0.001 then
         error({ txt = "La grille de la suite du projet aurait bougé. Rien n'a changé." })
       end
       B.avant = avant
     end)
     if rates > 0 then error({ txt = rates .. " items auraient bougé. Rien n'a changé." }) end
+    garder_battue(B.t[1], B.t[#B.t], rep[1].t, rep[1].bpm, rep.fin, rep.noeuds)
   end)
   R.PreventUIRefresh(-1)
   R.UpdateTimeline()
@@ -2481,21 +2733,46 @@ local function poser_grille(titre)
   R.Undo_EndBlock2(0, "Auto Beat Detective : " .. titre, -1)
   if not ok then
     R.Undo_DoUndo2(0)
+    oublier_battues()
     battue = nil
     error(type(err) == "table" and err or { txt = "Tout a été annulé, rien n'a changé : " .. tostring(err) .. "." })
   end
   B.empreinte, B.rep = empreinte_carte(), rep
-  B.num = choix.num
   cle_vue = nil
-  local cale = false
+  choix.sig = nil                                                    -- bords du passage à relire avec la nouvelle grille
+  local cale, accord = false, true
   local ref = piste_ref()
   for _, p in ipairs(ref and lire_piste(ref) or {}) do
-    cale = cale or (p.cible and p.coup > rep[1].t - 1 and p.coup < rep.fin + 1)
+    if p.cible and p.coup > B.t[1] - 0.03 and p.coup < B.t[#B.t] + 0.03 then
+      cale = true
+      accord = accord and abs(a_tempo_fixe(p.coup) - p.coup - p.d) < 0.15
+    end
+  end
+  local suite = B.nets / B.n < 0.6 and "Pulsation peu nette : vérifie bien au métronome."
+  if rep.fixe then
+    local autres, pris = 0, {}
+    for _, l in ipairs(lignes) do pris[l.piste] = true; if l.midi then pris[l.midi] = true end end
+    for i = 0, R.CountTracks(0) - 1 do
+      local tr = R.GetTrack(0, i)
+      for k = 0, pris[tr] and -1 or R.CountTrackMediaItems(tr) - 1 do
+        local it = R.GetTrackMediaItem(tr, k)
+        local p = R.GetMediaItemInfo_Value(it, "D_POSITION")
+        local tk = R.GetActiveTake(it)
+        if tk and not R.TakeIsMIDI(tk) and p < B.t[#B.t] and p + R.GetMediaItemInfo_Value(it, "D_LENGTH") > B.t[1] then autres = autres + 1 break end
+      end
+    end
+    suite = suite or (cale and accord and "La batterie calée est toujours dessus."
+      or cale and "Le tempo a changé : reclique sur « Caler »." or "Clique sur « Caler », puis vérifie au métronome.")
+    if autres > 0 and rep.ecart > 0.02 then suite = suite .. (" %d autre%s piste%s audio ne suivr%s pas."):format(autres,
+      autres > 1 and "s" or "", autres > 1 and "s" or "", autres > 1 and "ont" or "a") end
+    dire(("Grille régulière posée à %.2f BPM, %d mesures%s. %s"):format(rep.moyen, rep.mesures,
+      B.trous > 0 and (", %d trou%s sans batterie"):format(B.trous, B.trous > 1 and "s" or "") or "", suite))
+    return true
   end
   dire(("Grille posée : %d BPM en moyenne (%d à %d), %d mesures%s. %s"):format(floor(rep.moyen + 0.5), floor(rep.mn + 0.5),
     floor(rep.mx + 0.5), rep.mesures, B.trous > 0 and (", %d trou%s sans batterie"):format(B.trous, B.trous > 1 and "s" or "") or "",
-    B.nets / B.n < 0.6 and "Pulsation peu nette : vérifie bien au métronome."
-      or cale and "Ce passage était déjà calé : reclique sur « Caler »." or "Vérifie au métronome, puis « Caler »."))
+    suite or cale and "Ce passage était déjà calé : reclique sur « Caler »." or "Vérifie au métronome, puis « Caler »."))
+  return true
 end
 
 local function coups_tempo(z)                          -- coups de toutes les pistes de détection, regroupés
@@ -2540,19 +2817,34 @@ local function detecter_tempo()
     progres = f
     if R.time_precise() - dernier > 0.04 then coroutine.yield(); dernier = R.time_precise() end
   end)
+  B.limite = hors(function()                                         -- l'audio continue après le passage : place disponible
+    local _, ob = bornes(zones[1])
+    return not zones[1].d.borne and ob or nil
+  end)
   B.trous = 0
   for i = 2, #coups do if coups[i].t - coups[i - 1].t > 2.5 then B.trous = B.trous + 1 end end
   battue = B
-  hors(function() poser_grille("grille de tempo") end)
+  hors(function()
+    poser_grille("grille de tempo")
+    zones_choisies(true)
+    if battue then battue.num = choix.num end
+  end)
 end
 
 -- Corrections : la grille est réécrite à partir des mêmes coups
 local function corriger(f, retenir)                    -- retenir : niveau choisi, pris pour les morceaux suivants
   return function()
     hors(function()
-      if not battue then return end
-      if f(battue) == false then return end
-      poser_grille("correction de la grille de tempo")
+      local B = battue
+      if not B then return end
+      local avant = { npt = B.npt, un = B.un, ternaire = B.ternaire, duree = B.duree }
+      if f(B) == false then return end
+      if poser_grille("correction de la grille de tempo") == false then      -- refusée : réglages d'avant
+        B.npt, B.un, B.ternaire, B.duree = avant.npt, avant.un, avant.ternaire, avant.duree
+        return
+      end
+      zones_choisies(true)
+      if battue then battue.num = choix.num end
       if retenir and battue and battue.rep then S.bpm_vu = floor(battue.rep.moyen + 0.5); sauver_reglages() end
     end)
   end
@@ -2564,8 +2856,28 @@ local tempo_ternaire = corriger(function(B)
   B.ternaire = not B.ternaire
 end)
 local tempo_reecrire = corriger(function() end)
+local choisir_tempo = corriger(function(B)
+  local ok, v = R.GetUserInputs(TITRE, 1, "Tempo fixe en BPM (vide : moyenne)", ("%.2f"):format(B.rep.moyen))
+  if not ok then return false end
+  v = v:gsub("%s", ""):gsub(",", ".")
+  if v == "" then B.duree = nil return end
+  v = tonumber(v)
+  local npt, d = B.npt, huge
+  for _, x in ipairs(v and v > 0 and { 1, 0.5, 2 } or {}) do              -- double ou moitié : change aussi de niveau
+    local e = abs(math.log(60 / (B.duree_moyenne * B.npt * x) / v))
+    if e < d - 1e-9 then npt, d = B.npt * x, e end
+  end
+  if d > 0.18 then
+    dire(not v and "Tempo non compris : tape un nombre, par exemple 187 ou 187,5."
+      or ("Trop loin du tempo joué (%.1f BPM de moyenne) : la batterie serait méconnaissable."):format(60 / (B.duree_moyenne * B.npt)), true)
+    return false
+  end
+  B.npt, B.duree = npt, 60 / (v * npt)
+end)
 local premier_temps = corriger(function(B)
   local t = R.GetCursorPositionEx(0)
+  local ref = piste_ref()
+  if ref then t = t - carte(lire_piste(ref), true)(t) end                -- passage déjà calé : retour à l'instant joué
   if t < B.t[1] - 2 or t > B.t[#B.t] + 2 then
     dire("Place d'abord le curseur de REAPER sur un vrai premier temps, dans le passage.", true) return false
   end
@@ -2588,7 +2900,7 @@ if GVDQ_TEST then
     zones = function() return zones_choisies(true), choix.source, choix.pourquoi, info end, pistes = function() return prendre_selection(true) end,
     executer = function(fn) lancer(fn) while tache do avancer_tache() end end, battue = lire_battue, reperes = reperes,
     tempo = detecter_tempo, double = tempo_double, moitie = tempo_moitie, ternaire = tempo_ternaire, premier = premier_temps,
-    reecrire = tempo_reecrire, en_cours = function() return battue end, carte = lire_carte }
+    reecrire = tempo_reecrire, choisir = choisir_tempo, fixe = a_tempo_fixe, origine = temps_origine, battues = battues, en_cours = function() return battue end, carte = lire_carte }
 end
 
 ----------------------------------------------------------------------
@@ -2748,9 +3060,13 @@ local function dessiner()
   local B = battue and battue.rep and battue.num == choix.num and battue
   texte(14, y + 5, "Tempo")
   if bouton(90, y, 150, 26, "Détecter le tempo", false, occupe or #lignes == 0) then lancer(detecter_tempo) end
+  local function reecrire() sauver_reglages(); if B then lancer(tempo_reecrire) end end
+  if bouton(246, y, 126, 26, "Grille régulière", S.fixe == 1, occupe) then S.fixe = 1 - S.fixe; reecrire() end
   if B then
-    texte(252, y + 5, ajuste(("%.1f BPM en moyenne (%d à %d), %d mesures"):format(B.rep.moyen, floor(B.rep.mn + 0.5), floor(B.rep.mx + 0.5), B.rep.mesures), W - 266))
-  else texte(252, y + 5, ajuste("Joué sans click : la grille de REAPER suivra le batteur.", W - 266), 0.5) end
+    texte(384, y + 5, ajuste(B.rep.fixe and ("%s (joué %d à %d), dérive %s"):format(B.duree and "tempo choisi" or "moyenne",
+      floor(B.rep.mn + 0.5), floor(B.rep.mx + 0.5), B.rep.ecart < 1 and ("%d ms"):format(floor(B.rep.ecart * 1000 + 0.5)) or ("%.1f s"):format(B.rep.ecart))
+      or ("%.1f BPM (%d à %d), %d mesures"):format(B.rep.moyen, floor(B.rep.mn + 0.5), floor(B.rep.mx + 0.5), B.rep.mesures), W - 398))
+  else texte(384, y + 5, ajuste(S.fixe == 1 and "Joué sans click : un seul tempo, le moyen." or "Joué sans click : la grille suit le batteur.", W - 398), 0.5) end
   y = y + 30
   local fige = occupe or not B
   if bouton(90, y, 42, 26, "÷ 2", false, fige) then lancer(tempo_moitie) end
@@ -2760,13 +3076,13 @@ local function dessiner()
   if bouton(426, y, 96, 26, "Mesure " .. S.mesure .. "/4", false, occupe) then
     S.mesure = S.mesure % 7 + 1
     if S.mesure == 1 then S.mesure = 2 end
-    sauver_reglages()
-    if B then lancer(tempo_reecrire) end
+    reecrire()
   end
-  if bouton(528, y, 158, 26, "Repère : " .. SUIVIS[S.suivi][1], false, occupe) then
+  if S.fixe == 1 then
+    if bouton(528, y, 158, 26, B and ("Tempo : %.2f"):format(B.rep.moyen) or "Tempo : moyen", B and B.duree, fige) then lancer(choisir_tempo) end
+  elseif bouton(528, y, 158, 26, "Repère : " .. SUIVIS[S.suivi][1], false, occupe) then
     S.suivi = S.suivi % #SUIVIS + 1
-    sauver_reglages()
-    if B then lancer(tempo_reecrire) end
+    reecrire()
   end
   y = y + 38
 

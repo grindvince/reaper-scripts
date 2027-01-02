@@ -99,17 +99,19 @@ Changer un réglage et recliquer sur **Caler** refait le passage à partir de la
 - Chaque passage garde **ses réglages** (grille, force, tolérance, seuils...) dans le projet : resélectionne-le, ils reviennent dans la fenêtre. Choisis donc d'abord le passage, puis les réglages. Si la sélection mélange plusieurs réglages, un avertissement orange s'affiche : « Caler » les remplacerait tous.
 - **Prendre les pistes** change les pistes de la batterie. Le projet s'en souvient après le premier calage.
 
-**Morceau joué sans clic.** Le script peut trouver le tempo lui-même et poser une grille qui suit le batteur :
-1. Sélectionne les items d'**un seul morceau** (ou fais une sélection temporelle autour), puis **Détecter le tempo**. Des repères de tempo sont posés dans REAPER.
-2. Écoute avec le métronome. Trois choses relèvent d'un choix musical et se corrigent d'un clic :
+**Morceau joué sans clic.** Le script trouve le tempo moyen et ramène la batterie sur une **grille régulière**, à tempo unique :
+1. Sélectionne les items d'**un seul morceau, en entier** (ou fais une sélection temporelle autour), puis **Détecter le tempo**. Une grille à tempo fixe est posée dans REAPER ; rien ne bouge encore. La fenêtre indique le tempo moyen, la plage jouée et la dérive à rattraper.
+2. Choisis la grille, puis **Caler**. Chaque coup va sur son vrai temps, même si le batteur s'en est écarté de plusieurs secondes : le script sait sur quel temps il se trouve, il ne cherche pas la ligne la plus proche. Le premier et le dernier coup gardent leur place.
+3. Vérifie au métronome. Ces points relèvent d'un choix musical et se corrigent d'un clic, sans recaler :
    - tempo double ou moitié : **÷ 2**, **× 2** (le script s'en souvient pour les morceaux suivants), ou **Ternaire** ;
    - premier temps décalé : place le curseur d'édition sur un premier temps, puis **1er temps au curseur** ;
    - mesure : **Mesure 4/4** fait défiler de 2/4 à 7/4.
-3. Choisis la grille, puis **Caler**, comme avec un clic.
 
-**Repère** règle la finesse du suivi : un repère par mesure convient en général ; toutes les 2 ou 4 mesures, la grille est plus régulière et « Caler » corrige davantage le batteur ; à chaque temps, elle le suit de plus près. La détection ne déplace et n'étire rien : ni l'audio, ni le MIDI, ni les marqueurs, et la grille des autres morceaux du projet reste en place. Un seul Ctrl+Z l'annule. Dans un passage sans batterie, le tempo est supposé régulier ; les changements de signature en cours de morceau restent à poser à la main.
+**Tempo : 187.34** permet d'en taper un autre (187 par exemple, ou rien pour revenir à la moyenne), puis de recaler. Le script refuse si le morceau rallongé recouvrait le suivant. Une fois le morceau calé, des passages peuvent être repris avec d'autres réglages, comme d'habitude. Pour revenir à la prise d'origine, sélectionne le morceau entier puis **Restaurer**.
 
-Les guitares et la basse enregistrées avec la batterie restent synchronisées avec elle après la détection ; « Caler » déplace ensuite les coups de batterie, pas les autres instruments.
+**Seule la batterie est ramenée à tempo fixe.** Les guitares, la basse et la voix enregistrées en même temps ne suivent pas : la fenêtre indique combien de pistes sont concernées. Si tu veux les garder, éteins **Grille régulière** : c'est alors la grille de REAPER qui suit le batteur (un repère par temps, par mesure, toutes les 2 ou 4 mesures), et « Caler » ne fait que de petites corrections.
+
+La détection elle-même ne déplace rien : ni l'audio, ni le MIDI, ni les marqueurs, ni la grille des autres morceaux du projet. Un seul Ctrl+Z l'annule. Dans un passage sans batterie, le tempo est supposé régulier. Si un morceau change vraiment de tempo, traite chaque partie séparément avec une sélection temporelle, sinon tout est ramené à une seule moyenne. Les changements de signature en cours de morceau restent à poser à la main.
 
 **Réglages** (clic droit sur un curseur : valeur par défaut)
 - **Force** : 100 % = pile sur la grille ; moins = une partie du placement du batteur est conservée.
